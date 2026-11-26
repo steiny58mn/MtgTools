@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { 
     BookOpen, 
@@ -12,7 +12,10 @@ import {
     Shield,
     RotateCcw,
     Eye,
-    User
+    User,
+    ClipboardList,
+    Download,
+    ArrowUpDown
 } from 'lucide-react';
 import { useAuth, AuthService } from '../Utilities/AuthService';
 import AuthModal from '../Components/AuthModal';
@@ -29,6 +32,7 @@ import SetSelector from '../Components/SetSelector';
 import SetCardGrid from '../Components/SetCardGrid';
 import AddCardToDecksModal from '../Components/AddCardToDecksModal';
 import DeckVisualGalleryModal from '../Components/DeckVisualGalleryModal';
+import CardHoverImage from '../Components/CardHoverImage';
 import { apiPaths, ToolTypeCodes } from '../Utilities/Enums';
 
 const STORAGE_KEY = 'mtgtools_commander_decks';
@@ -80,7 +84,7 @@ async function fetchSetReviewHeadersFromApi(colorCombo: string): Promise<Record<
             }
 
             const parsedHeaders: Record<string, string> = { ...fallback };
-            const matches = text.match(/\[CENTER\]\[HEADER style=[^\]]+\]\[SIZE=\d+\][^\[]+\[\/SIZE\]\[\/HEADER\]\[\/CENTER\]/gi);
+            const matches = text.match(/\[CENTER\]\[HEADER style=[^\]]+\]\[SIZE=\d+\][^[]+\[\/SIZE\]\[\/HEADER\]\[\/CENTER\]/gi);
             if (matches && matches.length > 0) {
                 for (const m of matches) {
                     if (/white cards/i.test(m)) parsedHeaders.White = m;
@@ -192,6 +196,10 @@ export default function SetReview() {
     const [generatedBbCode, setGeneratedBbCode] = useState('');
     const [isGeneratingBbCode, setIsGeneratingBbCode] = useState(false);
     const [hasCopied, setHasCopied] = useState(false);
+    const [picklistSortBy, setPicklistSortBy] = useState<'alpha' | 'quantity'>('alpha');
+    const [picklistFormat, setPicklistFormat] = useState<'standard' | 'x_prefix' | 'with_decks'>('standard');
+    const [hasCopiedPicklist, setHasCopiedPicklist] = useState(false);
+    const picklistSectionRef = useRef<HTMLDivElement>(null);
     const [globalReviewIntro, setGlobalReviewIntro] = useState<string>(() => {
         try {
             return localStorage.getItem('mtg_set_review_global_intro') || '';
@@ -621,10 +629,10 @@ export default function SetReview() {
                     d.name.toLowerCase() === deckName.toLowerCase()
                 );
 
-                const rawCardList: any[] = item.cards || item.deckCards || item.cardList || [];
+                const rawCardList: Record<string, unknown>[] = item.cards || item.deckCards || item.cardList || [];
 
                 // Filter out maybeboard cards and ensure only commander, mainboard, and sideboard cards are kept
-                const isAllowedBoard = (c: any) => {
+                const isAllowedBoard = (c: Record<string, unknown>) => {
                     const rawCat = (c.category || c.Category || c.board || c.Board || '').toString().toLowerCase().trim();
                     // Explicitly reject maybeboard
                     if (rawCat.includes('maybe')) {
@@ -645,7 +653,7 @@ export default function SetReview() {
                     return false;
                 };
 
-                const normalizeCategory = (c: any, isCmdr: boolean): string => {
+                const normalizeCategory = (c: Record<string, unknown>, isCmdr: boolean): string => {
                     if (isCmdr) return 'Commander';
                     const rawCat = (c.category || c.Category || c.board || c.Board || '').toString().toLowerCase().trim();
                     if (rawCat.includes('side')) return 'Sideboard';
@@ -654,7 +662,7 @@ export default function SetReview() {
 
                 const filteredRawCards = rawCardList.filter(isAllowedBoard);
 
-                const mappedCards: DeckCardItem[] = filteredRawCards.map((c: any, i: number) => {
+                const mappedCards: DeckCardItem[] = filteredRawCards.map((c: Record<string, unknown>, i: number) => {
                     const cardName = ((c.cardName || c.name || c.CardName || '') as string).trim();
                     const isCmdr = Boolean(c.isCommander || c.IsCommander) || 
                         (c.category || c.Category || c.board || c.Board || '').toString().toLowerCase().includes('commander') ||
@@ -786,13 +794,13 @@ export default function SetReview() {
         setIncludeReprints(include);
     };
 
-    const handleOpenAddModal = (card: ScryfallCard) => {
+    const handleOpenAddModal = useCallback((card: ScryfallCard) => {
         setModalCard(card);
         setIsAddModalOpen(true);
-    };
+    }, []);
 
     // Modal card add/remove handlers
-    const handleModalAddCardToDeck = (deckId: string, card: ScryfallCard, commentText: string) => {
+    const handleModalAddCardToDeck = useCallback((deckId: string, card: ScryfallCard, commentText: string) => {
         const newEvaluation: DeckCardEvaluation = {
             id: `eval_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
             cardName: card.name,
@@ -814,9 +822,9 @@ export default function SetReview() {
                 cardsAdded: [...filtered, newEvaluation]
             };
         }));
-    };
+    }, []);
 
-    const handleModalRemoveCardFromDeck = (deckId: string, cardName: string) => {
+    const handleModalRemoveCardFromDeck = useCallback((deckId: string, cardName: string) => {
         setDecks(prev => prev.map(deck => {
             if (deck.id !== deckId) return deck;
             return {
@@ -824,7 +832,7 @@ export default function SetReview() {
                 cardsAdded: (deck.cardsAdded || []).filter(c => c.cardName.toLowerCase() !== cardName.toLowerCase())
             };
         }));
-    };
+    }, []);
 
     // Remove card evaluation from a deck
     const handleRemoveCardFromDeck = (deckId: string, cardName: string) => {
@@ -959,6 +967,120 @@ export default function SetReview() {
 
     // Total cards evaluated
     const totalAddedCardsCount = sortedDecks.reduce((acc, d) => acc + (d.cardsAdded ? d.cardsAdded.length : 0), 0);
+
+    // Aggregated Picklist across all decks (card name -> desired quantity across all decks + target decks list)
+    const picklistItems = useMemo(() => {
+        const map = new Map<string, {
+            cardName: string;
+            quantity: number;
+            deckNames: string[];
+            imageUrl?: string;
+            manaCost?: string;
+            typeLine?: string;
+            colorIdentity?: string[];
+        }>();
+
+        sortedDecks.forEach(deck => {
+            (deck.cardsAdded || []).forEach(evalCard => {
+                const trimmedName = (evalCard.cardName || '').trim();
+                if (!trimmedName) return;
+                const key = trimmedName.toLowerCase();
+                const existing = map.get(key);
+                if (existing) {
+                    existing.quantity += 1;
+                    if (!existing.deckNames.includes(deck.name)) {
+                        existing.deckNames.push(deck.name);
+                    }
+                    if (!existing.imageUrl && evalCard.imageUrl) existing.imageUrl = evalCard.imageUrl;
+                    if (!existing.manaCost && evalCard.manaCost) existing.manaCost = evalCard.manaCost;
+                    if (!existing.typeLine && evalCard.typeLine) existing.typeLine = evalCard.typeLine;
+                } else {
+                    map.set(key, {
+                        cardName: trimmedName,
+                        quantity: 1,
+                        deckNames: [deck.name],
+                        imageUrl: evalCard.imageUrl,
+                        manaCost: evalCard.manaCost,
+                        typeLine: evalCard.typeLine,
+                        colorIdentity: evalCard.colorIdentity
+                    });
+                }
+            });
+        });
+
+        const items = Array.from(map.values());
+        items.sort((a, b) => {
+            if (picklistSortBy === 'quantity' && b.quantity !== a.quantity) {
+                return b.quantity - a.quantity;
+            }
+            return a.cardName.localeCompare(b.cardName, undefined, { sensitivity: 'base' });
+        });
+        return items;
+    }, [sortedDecks, picklistSortBy]);
+
+    // Formatted picklist text string for copying / exporting
+    const formattedPicklistText = useMemo(() => {
+        if (picklistItems.length === 0) return '';
+        return picklistItems.map(item => {
+            if (picklistFormat === 'x_prefix') {
+                return `${item.quantity}x ${item.cardName}`;
+            }
+            if (picklistFormat === 'with_decks') {
+                return `${item.quantity}x ${item.cardName} (${item.deckNames.join(', ')})`;
+            }
+            return `${item.quantity} ${item.cardName}`;
+        }).join('\n');
+    }, [picklistItems, picklistFormat]);
+
+    const handleCopyPicklist = () => {
+        if (!formattedPicklistText) return;
+        navigator.clipboard.writeText(formattedPicklistText);
+        setHasCopiedPicklist(true);
+        setTimeout(() => setHasCopiedPicklist(false), 2000);
+    };
+
+    const handleDownloadPicklistTxt = () => {
+        if (!formattedPicklistText) return;
+        const blob = new Blob([formattedPicklistText], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const setSuffix = selectedSetCodes.length > 0 ? `-${selectedSetCodes.join('-')}` : '';
+        a.href = url;
+        a.download = `mtg-set-review-picklist${setSuffix}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    };
+
+    const handleDownloadPicklistCsv = () => {
+        if (picklistItems.length === 0) return;
+        const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
+        const rows = [
+            ['Quantity', 'Card Name', 'Mana Cost', 'Type', 'Desired For Decks'].join(','),
+            ...picklistItems.map(item => [
+                String(item.quantity),
+                escapeCsv(item.cardName),
+                escapeCsv(item.manaCost || ''),
+                escapeCsv(item.typeLine || ''),
+                escapeCsv(item.deckNames.join('; '))
+            ].join(','))
+        ];
+        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const setSuffix = selectedSetCodes.length > 0 ? `-${selectedSetCodes.join('-')}` : '';
+        a.href = url;
+        a.download = `mtg-set-review-picklist${setSuffix}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    };
+
+    const handleScrollToPicklist = () => {
+        picklistSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
 
     return (
         <div className="space-y-8 p-4">
@@ -1480,6 +1602,18 @@ export default function SetReview() {
                                     Click on a Commander deck below to view and copy its specific Set Review BBCode with API color headers.
                                 </p>
                             </div>
+
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={handleScrollToPicklist}
+                                    className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/40 transition-colors flex items-center gap-2 cursor-pointer shadow-sm"
+                                    title="Jump to aggregated card picklist across all decks"
+                                >
+                                    <ClipboardList size={15} className="text-indigo-300" />
+                                    <span>View / Export Picklist ({picklistItems.length} unique / {totalAddedCardsCount} total)</span>
+                                </button>
+                            </div>
                         </div>
 
                         {/* Global Review Intro Textbox */}
@@ -1601,6 +1735,244 @@ export default function SetReview() {
                             className="w-full bg-slate-950 border border-purple-500/20 rounded-2xl p-4 text-xs font-mono text-slate-200 focus:ring-2 focus:ring-purple-500/40 outline-none transition-all resize-y leading-relaxed"
                             placeholder="Select a commander above to view its BBCode..."
                         />
+                    </div>
+
+                    {/* All-Decks Evaluated Cards Picklist Export Section */}
+                    <div
+                        ref={picklistSectionRef}
+                        className="glass rounded-[2rem] p-6 border border-indigo-500/30 space-y-5 scroll-mt-24"
+                    >
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-indigo-500/20 pb-4">
+                            <div className="space-y-1">
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                    <div className="w-8 h-8 rounded-xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-300">
+                                        <ClipboardList size={18} />
+                                    </div>
+                                    <h3 className="text-xl font-black uppercase text-white">
+                                        Evaluated Cards Picklist (All Decks)
+                                    </h3>
+                                    <span className="px-2.5 py-0.5 text-xs font-mono font-bold rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                                        {picklistItems.length} Unique {picklistItems.length === 1 ? 'Card' : 'Cards'} • {totalAddedCardsCount} Total {totalAddedCardsCount === 1 ? 'Copy' : 'Copies'}
+                                    </span>
+                                </div>
+                                <p className="text-xs text-slate-400">
+                                    Aggregates every card evaluated across all of your Commander decks to show total desired quantities for purchasing or pulling from your collection.
+                                </p>
+                            </div>
+
+                            {/* Export & Copy Action Buttons */}
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={handleCopyPicklist}
+                                    disabled={picklistItems.length === 0}
+                                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                        hasCopiedPicklist
+                                            ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
+                                            : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30'
+                                    }`}
+                                >
+                                    {hasCopiedPicklist ? <Check size={14} /> : <Copy size={14} />}
+                                    <span>{hasCopiedPicklist ? 'Copied Picklist!' : 'Copy Picklist'}</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadPicklistTxt}
+                                    disabled={picklistItems.length === 0}
+                                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-indigo-500/30 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                    title="Download picklist as a .txt file"
+                                >
+                                    <Download size={14} className="text-indigo-400" />
+                                    <span>Export .TXT</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadPicklistCsv}
+                                    disabled={picklistItems.length === 0}
+                                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-indigo-500/30 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                    title="Download picklist with deck breakdown as a .csv spreadsheet"
+                                >
+                                    <Download size={14} className="text-emerald-400" />
+                                    <span>Export .CSV</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Formatting & Sorting Options Bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950/60 p-3 rounded-2xl border border-indigo-500/15">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                    Format:
+                                </span>
+                                <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-indigo-500/20">
+                                    <button
+                                        type="button"
+                                        onClick={() => setPicklistFormat('standard')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-colors cursor-pointer ${
+                                            picklistFormat === 'standard'
+                                                ? 'bg-indigo-600 text-white font-bold'
+                                                : 'text-slate-400 hover:text-white'
+                                        }`}
+                                        title="Standard decklist/mass-entry format (e.g. 3 Sol Ring)"
+                                    >
+                                        3 Card Name
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPicklistFormat('x_prefix')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-colors cursor-pointer ${
+                                            picklistFormat === 'x_prefix'
+                                                ? 'bg-indigo-600 text-white font-bold'
+                                                : 'text-slate-400 hover:text-white'
+                                        }`}
+                                        title="Quantity with 'x' suffix (e.g. 3x Sol Ring)"
+                                    >
+                                        3x Card Name
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPicklistFormat('with_decks')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-colors cursor-pointer ${
+                                            picklistFormat === 'with_decks'
+                                                ? 'bg-indigo-600 text-white font-bold'
+                                                : 'text-slate-400 hover:text-white'
+                                        }`}
+                                        title="Include which decks want each card (e.g. 3x Sol Ring (Deck A, Deck B))"
+                                    >
+                                        Include Deck Names
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <ArrowUpDown size={13} className="text-indigo-400" />
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                    Sort By:
+                                </span>
+                                <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-indigo-500/20">
+                                    <button
+                                        type="button"
+                                        onClick={() => setPicklistSortBy('alpha')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-colors cursor-pointer ${
+                                            picklistSortBy === 'alpha'
+                                                ? 'bg-indigo-600 text-white font-bold'
+                                                : 'text-slate-400 hover:text-white'
+                                        }`}
+                                    >
+                                        Card Name (A–Z)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPicklistSortBy('quantity')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-colors cursor-pointer ${
+                                            picklistSortBy === 'quantity'
+                                                ? 'bg-indigo-600 text-white font-bold'
+                                                : 'text-slate-400 hover:text-white'
+                                        }`}
+                                    >
+                                        Quantity (High–Low)
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {picklistItems.length === 0 ? (
+                            <div className="p-10 text-center bg-slate-950/40 rounded-2xl border border-indigo-500/15 space-y-2">
+                                <ClipboardList className="mx-auto text-indigo-400/60" size={32} />
+                                <p className="text-sm font-semibold text-slate-300">
+                                    No evaluated cards to export yet.
+                                </p>
+                                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                                    Browse sets in the first tab and add notes to cards for your Commander decks to automatically build your consolidated picklist.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+                                {/* Left Column: Interactive Visual Picklist Table */}
+                                <div className="bg-slate-950/70 border border-indigo-500/20 rounded-2xl overflow-hidden">
+                                    <div className="px-4 py-2.5 bg-slate-900/90 border-b border-indigo-500/20 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                        <span>Card & Target Decks</span>
+                                        <span>Desired Copies</span>
+                                    </div>
+                                    <div className="divide-y divide-indigo-500/10 max-h-96 overflow-y-auto pr-1">
+                                        {picklistItems.map((item) => {
+                                            const cardImg = item.imageUrl || `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(item.cardName)}&format=image`;
+                                            return (
+                                                <div
+                                                    key={item.cardName}
+                                                    className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors"
+                                                >
+                                                    <div className="flex items-start gap-3 min-w-0">
+                                                        <span className={`px-2 py-0.5 rounded-lg text-xs font-mono font-black shrink-0 border ${
+                                                            item.quantity > 1
+                                                                ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/40'
+                                                                : 'bg-slate-900 text-slate-300 border-slate-700'
+                                                        }`}>
+                                                            {item.quantity}x
+                                                        </span>
+                                                        <div className="min-w-0">
+                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                <CardHoverImage
+                                                                    src={cardImg}
+                                                                    popoutSrc={cardImg}
+                                                                    alt={item.cardName}
+                                                                    delayMs={150}
+                                                                    popoutWidth={340}
+                                                                >
+                                                                    <span className="text-xs font-bold text-white hover:text-indigo-300 hover:underline transition-colors">
+                                                                        {item.cardName}
+                                                                    </span>
+                                                                </CardHoverImage>
+                                                                {item.manaCost && (
+                                                                    <span className="text-[11px] font-mono text-purple-300">
+                                                                        {item.manaCost}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex items-center gap-1 flex-wrap mt-1">
+                                                                {item.deckNames.map(dName => (
+                                                                    <span
+                                                                        key={dName}
+                                                                        className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-purple-950/70 text-purple-300 border border-purple-500/25"
+                                                                    >
+                                                                        {dName}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <span className="text-xs font-mono font-bold text-indigo-300 shrink-0">
+                                                        {item.quantity} {item.quantity === 1 ? 'copy' : 'copies'}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* Right Column: Raw Copyable / Mass-Entry Picklist Textbox */}
+                                <div className="space-y-2">
+                                    <div className="flex items-center justify-between text-xs px-1">
+                                        <span className="font-bold uppercase tracking-wider text-slate-400">
+                                            Raw Picklist Output ({picklistItems.length} lines)
+                                        </span>
+                                        <span className="text-[11px] font-mono text-indigo-300">
+                                            Ready for TCGplayer / Card Kingdom / Moxfield
+                                        </span>
+                                    </div>
+                                    <textarea
+                                        readOnly
+                                        value={formattedPicklistText}
+                                        rows={15}
+                                        onClick={(e) => (e.target as HTMLTextAreaElement).select()}
+                                        className="w-full bg-slate-950 border border-indigo-500/25 rounded-2xl p-4 text-xs font-mono text-slate-200 focus:ring-2 focus:ring-indigo-500/40 outline-none transition-colors resize-y leading-relaxed"
+                                    />
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </motion.div>
             )}

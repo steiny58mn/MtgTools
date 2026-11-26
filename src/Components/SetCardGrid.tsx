@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, memo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
     Plus, 
@@ -117,7 +117,7 @@ const getCategoryTheme = (category: string) => {
     };
 };
 
-export default function SetCardGrid({
+const SetCardGrid = memo(function SetCardGrid({
     cards,
     decks,
     onOpenAddModal,
@@ -382,7 +382,7 @@ export default function SetCardGrid({
                                     transition={{ duration: 0.2 }}
                                     className="overflow-hidden"
                                 >
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-5 gap-4 pt-1">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 pt-1">
                                         {categoryCards.map((card, cardIdx) => {
                                             // Only true DFCs (transform / modal_dfc) have separate physical back images
                                             const hasDifferentBack = Boolean(
@@ -408,7 +408,7 @@ export default function SetCardGrid({
                                             return (
                                                 <div
                                                     key={card.id ? `${card.id}_${cardIdx}` : `${card.name}_${cardIdx}`}
-                                                    className="glass rounded-2xl p-3 border border-purple-500/20 hover:border-purple-500/50 transition-all flex flex-col justify-between group space-y-2.5 bg-slate-900/60 shadow-lg"
+                                                    className="rounded-2xl p-3.5 border border-purple-500/20 hover:border-purple-500/50 transition-colors flex flex-col justify-between group space-y-3 bg-slate-900/80 shadow-lg"
                                                 >
                                                     {/* Card Visual / Image with Hover Popout */}
                                                     <div className="relative overflow-hidden rounded-xl bg-slate-950 aspect-[5/7] flex items-center justify-center border border-purple-500/10">
@@ -423,8 +423,8 @@ export default function SetCardGrid({
                                                             />
                                                         ) : (
                                                             <div className="p-4 text-center space-y-2">
-                                                                <span className="text-xs font-bold text-slate-300 block">{card.name}</span>
-                                                                <span className="text-[11px] text-slate-500 font-mono block">{card.mana_cost}</span>
+                                                                <span className="text-sm font-bold text-slate-300 block">{card.name}</span>
+                                                                <span className="text-xs text-slate-500 font-mono block">{card.mana_cost}</span>
                                                             </div>
                                                         )}
 
@@ -443,7 +443,7 @@ export default function SetCardGrid({
 
                                                         {/* Reprint Tag */}
                                                         {card.reprint && (
-                                                            <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-slate-950/85 text-[10px] font-mono text-amber-300 rounded border border-amber-500/30 shadow">
+                                                            <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-slate-950/85 text-[11px] font-mono text-amber-300 rounded border border-amber-500/30 shadow">
                                                                 Reprint
                                                             </span>
                                                         )}
@@ -451,22 +451,22 @@ export default function SetCardGrid({
 
                                                     {/* Card Metadata */}
                                                     <div className="space-y-1.5">
-                                                        <div className="flex items-start justify-between gap-1">
-                                                            <h4 className="text-sm font-bold text-white leading-snug line-clamp-1 group-hover:text-purple-300 transition-colors" title={card.name}>
+                                                        <div className="flex items-start justify-between gap-1.5">
+                                                            <h4 className="text-base font-bold text-white leading-snug line-clamp-1 group-hover:text-purple-300 transition-colors" title={card.name}>
                                                                 {card.name}
                                                             </h4>
                                                             {card.mana_cost && (
-                                                                <span className="text-xs font-mono text-purple-300 shrink-0">
+                                                                <span className="text-xs font-mono text-purple-300 shrink-0 pt-0.5">
                                                                     {card.mana_cost}
                                                                 </span>
                                                             )}
                                                         </div>
 
-                                                        <p className="text-[11px] text-slate-400 uppercase tracking-wide truncate">
+                                                        <p className="text-xs text-slate-400 uppercase tracking-wide truncate">
                                                             {card.type_line}
                                                         </p>
 
-                                                        <div className="flex items-center justify-between text-[11px] font-mono pt-1 text-slate-500">
+                                                        <div className="flex items-center justify-between text-xs font-mono pt-1 text-slate-500">
                                                             <span className="uppercase">
                                                                 {card.set} {card.collector_number ? `#${card.collector_number}` : ''}
                                                             </span>
@@ -482,15 +482,15 @@ export default function SetCardGrid({
                                                     </div>
 
                                                     {/* Action Bar: In Deck Status + Add Button */}
-                                                    <div className="pt-2 border-t border-purple-500/10 flex items-center justify-between gap-2">
+                                                    <div className="pt-2.5 border-t border-purple-500/10 flex items-center justify-between gap-2">
                                                         <div>
                                                             {decksWithCard > 0 ? (
-                                                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 rounded-md">
-                                                                    <Check size={11} />
+                                                                <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 px-2.5 py-0.5 rounded-md">
+                                                                    <Check size={12} />
                                                                     <span>In {decksWithCard} {decksWithCard === 1 ? 'deck' : 'decks'}</span>
                                                                 </span>
                                                             ) : (
-                                                                <span className="text-[11px] text-slate-500 font-mono">
+                                                                <span className="text-xs text-slate-500 font-mono">
                                                                     Not in review
                                                                 </span>
                                                             )}
@@ -499,9 +499,9 @@ export default function SetCardGrid({
                                                         <button
                                                             type="button"
                                                             onClick={() => onOpenAddModal(card)}
-                                                            className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-purple-600/20 flex items-center gap-1.5 shrink-0"
+                                                            className="px-4 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition-colors shadow-md shadow-purple-600/20 flex items-center gap-1.5 shrink-0"
                                                         >
-                                                            <Plus size={13} />
+                                                            <Plus size={14} />
                                                             <span>Add</span>
                                                         </button>
                                                     </div>
@@ -530,4 +530,6 @@ export default function SetCardGrid({
             })}
         </div>
     );
-}
+});
+
+export default SetCardGrid;

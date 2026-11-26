@@ -1,4 +1,4 @@
-﻿import type { ScryfallSet, ScryfallCard, DeckCardItem } from './Interfaces';
+import type { ScryfallSet, ScryfallCard, DeckCardItem } from './Interfaces';
 
 const SCRYFALL_BASE = 'https://api.scryfall.com';
 
@@ -124,7 +124,7 @@ export async function getScryfallSets(): Promise<ScryfallSet[]> {
         if (!response.ok) {
             throw new Error(`Failed to fetch sets: ${response.statusText}`);
         }
-        const data: any = await response.json();
+        const data = (await response.json()) as { data?: ScryfallSet[] };
         const sets: ScryfallSet[] = data.data || [];
 
         // Exclude purely digital / promo / memorabilia sets that aren't real card releases
@@ -191,7 +191,12 @@ export async function getCardsForSets(
                 throw new Error(`Scryfall search error: ${res.statusText}`);
             }
 
-            const pageData: any = await res.json();
+            const pageData = (await res.json()) as {
+                total_cards?: number;
+                data?: ScryfallCard[];
+                has_more?: boolean;
+                next_page?: string;
+            };
             if (pageData.total_cards && typeof pageData.total_cards === 'number') {
                 totalCards = pageData.total_cards;
             }
@@ -204,7 +209,7 @@ export async function getCardsForSets(
                 onProgress(allCards.length, totalCards || allCards.length);
             }
 
-            url = pageData.has_more ? pageData.next_page : null;
+            url = pageData.has_more && pageData.next_page ? pageData.next_page : null;
             pagesFetched++;
 
             if (url) {
@@ -213,8 +218,8 @@ export async function getCardsForSets(
         }
 
         return allCards;
-    } catch (error: any) {
-        if (error?.name === 'AbortError') {
+    } catch (error: unknown) {
+        if (error instanceof Error && error.name === 'AbortError') {
             return [];
         }
         console.error('Error fetching cards for sets:', error);
@@ -245,7 +250,7 @@ export async function autocompleteCards(query: string): Promise<string[]> {
     try {
         const response: Response = await fetch(`${SCRYFALL_BASE}/cards/autocomplete?q=${encodeURIComponent(trimmed)}`);
         if (!response.ok) return [];
-        const data: any = await response.json();
+        const data = (await response.json()) as { data?: string[] };
         const results: string[] = data.data || [];
         autocompleteCache.set(trimmed, results);
         return results;
@@ -269,7 +274,7 @@ export async function searchCommanderCards(query: string): Promise<ScryfallCard[
             if (response.status === 404) return [];
             throw new Error(`Scryfall error: ${response.statusText}`);
         }
-        const data: any = await response.json();
+        const data = (await response.json()) as { data?: ScryfallCard[] };
         const cards: ScryfallCard[] = data.data || [];
 
         // Flag IsCommander explicitly as true
@@ -427,7 +432,7 @@ export async function fetchSetReviewHeadersFromApi(colorCombo: string): Promise<
     try {
         const res: Response = await fetch(`/api/SetReview?colorCombo=${encodeURIComponent(colorCombo)}`);
         if (!res.ok) return fallbackHeaders;
-        const data: any = await res.json();
+        const data = (await res.json()) as Record<string, string> | null;
         return data || fallbackHeaders;
     } catch {
         return fallbackHeaders;
@@ -455,7 +460,7 @@ export function groupDeckCardsByCmcAndColor(cards: DeckCardItem[]): GroupedDeckC
     // Group by mana value (0, 1, 2, 3...)
     const cmcMap = new Map<number, DeckCardItem[]>();
     for (const card of cards) {
-        const cmc = Math.max(0, Math.floor(typeof card.cmc === 'number' ? card.cmc : parseFloat(card.cmc as any) || 0));
+        const cmc = Math.max(0, Math.floor(typeof card.cmc === 'number' ? card.cmc : parseFloat(String(card.cmc)) || 0));
         if (!cmcMap.has(cmc)) {
             cmcMap.set(cmc, []);
         }
@@ -532,7 +537,7 @@ export function isDeckCardLand(card: DeckCardItem): boolean {
     }
     // Fallback heuristic if typeLine has not been fetched yet
     if (!card.typeLine) {
-        const cmc = typeof card.cmc === 'number' ? card.cmc : parseFloat(card.cmc as any) || 0;
+        const cmc = typeof card.cmc === 'number' ? card.cmc : parseFloat(String(card.cmc)) || 0;
         const colors = card.colors || [];
         if (cmc === 0 && colors.length === 0 && !COMMON_NON_LAND_0_DROPS.test(card.name)) {
             return true;

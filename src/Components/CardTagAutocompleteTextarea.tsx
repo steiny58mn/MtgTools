@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { autocompleteCards, getCachedAutocomplete } from '../Utilities/ScryfallService';
 import { X } from 'lucide-react';
@@ -14,7 +14,9 @@ interface CardTagAutocompleteTextareaProps {
     autoFocus?: boolean;
 }
 
-export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaProps> = ({
+const EMPTY_SUGGESTIONS: string[] = [];
+
+export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaProps> = memo(({
     value,
     onChange,
     placeholder = 'Type comments here... Type [[ to insert an MTGNexus card tag',
@@ -26,7 +28,7 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
 }) => {
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
-    const [suggestions, setSuggestions] = useState<string[]>([]);
+    const [suggestions, setSuggestions] = useState<string[]>(EMPTY_SUGGESTIONS);
     const [selectedIndex, setSelectedIndex] = useState<number>(0);
     const [isOpen, setIsOpen] = useState<boolean>(false);
     const [activeMatch, setActiveMatch] = useState<{ query: string; startIndex: number; endIndex: number } | null>(null);
@@ -46,7 +48,15 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
     });
     const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
     const lastQueryRef = useRef<string>('');
+    const isOpenRef = useRef<boolean>(false);
+    const hasActiveMatchRef = useRef<boolean>(false);
     const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
+
+    useEffect(() => {
+        return () => {
+            if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+        };
+    }, []);
 
     // Calculate fixed screen coordinates for portal dropdown so it floats above modals without clipping
     // When placing above, anchor to 'bottom' so short filtered lists (1-2 cards) stay pinned right above textarea
@@ -63,8 +73,6 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
         const maxHeight = Math.min(240, Math.max(120, placeAbove ? spaceAbove - 20 : spaceBelow - 20));
         
         if (placeAbove) {
-            // Anchor to JUST ABOVE the textarea using 'bottom'
-            // This ensures that when the list filters to 1 or 2 cards, it stays pinned right against the top of the textarea!
             const bottom = window.innerHeight - rect.top + 6;
             setDropdownPos({
                 left: Math.max(10, rect.left),
@@ -74,7 +82,6 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                 bottom
             });
         } else {
-            // Anchor to JUST BELOW the textarea using 'top'
             const top = rect.bottom + 6;
             setDropdownPos({
                 left: Math.max(10, rect.left),
@@ -119,6 +126,23 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
         }
     }, [suggestions.length, isOpen, updateDropdownPosition]);
 
+    const closeAutocomplete = useCallback(() => {
+        if (debounceTimerRef.current) {
+            clearTimeout(debounceTimerRef.current);
+            debounceTimerRef.current = null;
+        }
+        lastQueryRef.current = '';
+        if (hasActiveMatchRef.current) {
+            hasActiveMatchRef.current = false;
+            setActiveMatch(null);
+        }
+        if (isOpenRef.current) {
+            isOpenRef.current = false;
+            setIsOpen(false);
+            setSuggestions(EMPTY_SUGGESTIONS);
+        }
+    }, []);
+
     // Close autocomplete on outside click
     useEffect(() => {
         if (!isOpen) return;
@@ -131,21 +155,31 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                 dropdownRef.current && 
                 !dropdownRef.current.contains(target)
             ) {
-                setIsOpen(false);
+                closeAutocomplete();
             }
         };
 
         document.addEventListener('pointerdown', handlePointerDown);
         return () => document.removeEventListener('pointerdown', handlePointerDown);
-    }, [isOpen]);
+    }, [isOpen, closeAutocomplete]);
 
     // Check caret position and detect if user is typing a card tag like [[CardName
-    const checkCaretForTag = useCallback(() => {
+    const checkCaretForTag = useCallback((textToInspect?: string, explicitCursorPos?: number) => {
         const textarea = textareaRef.current;
-        if (!textarea) return;
+        const currentText = textToInspect !== undefined ? textToInspect : value;
 
-        const cursorPos = textarea.selectionStart;
-        const textBeforeCursor = value.slice(0, cursorPos);
+        // Fast-path: if the text has no '[[' at all, skip slice/regex work and avoid any state updates
+        if (!currentText.includes('[[')) {
+            if (hasActiveMatchRef.current || isOpenRef.current) {
+                closeAutocomplete();
+            }
+            return;
+        }
+
+        const cursorPos = explicitCursorPos !== undefined
+            ? explicitCursorPos
+            : (textarea ? textarea.selectionStart : currentText.length);
+        const textBeforeCursor = currentText.slice(0, cursorPos);
 
         // Find the last occurrence of '[[' before cursor
         const lastOpen = textBeforeCursor.lastIndexOf('[[');
@@ -155,6 +189,7 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
         if (lastOpen !== -1 && lastOpen > lastClose) {
             const query = textBeforeCursor.slice(lastOpen + 2);
             if (!query.includes('\n')) {
+                hasActiveMatchRef.current = true;
                 setActiveMatch({
                     query,
                     startIndex: lastOpen,
@@ -164,7 +199,7 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                 const cleanQuery = query.trim().toLowerCase();
 
                 // If the query text hasn't changed, keep current suggestions and selection
-                if (cleanQuery === lastQueryRef.current && isOpen) {
+                if (cleanQuery === lastQueryRef.current && isOpenRef.current) {
                     return;
                 }
 
@@ -174,10 +209,13 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                     // Check client memory cache first for instant 0ms pop-up
                     const cached = getCachedAutocomplete(cleanQuery);
                     if (cached) {
-                        setSuggestions(cached.slice(0, 8));
+                        const sliced = cached.slice(0, 8);
+                        const nextOpen = sliced.length > 0;
+                        isOpenRef.current = nextOpen;
+                        setSuggestions(sliced.length > 0 ? sliced : EMPTY_SUGGESTIONS);
                         setSelectedIndex(0);
-                        setIsOpen(cached.length > 0);
-                        updateDropdownPosition();
+                        setIsOpen(nextOpen);
+                        if (nextOpen) updateDropdownPosition();
                         if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
                         return;
                     }
@@ -188,35 +226,32 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                         const results = await autocompleteCards(cleanQuery);
                         // Prevent race condition if query moved on
                         if (lastQueryRef.current === cleanQuery) {
-                            setSuggestions(results.slice(0, 8));
+                            const sliced = results.slice(0, 8);
+                            const nextOpen = sliced.length > 0;
+                            isOpenRef.current = nextOpen;
+                            setSuggestions(sliced.length > 0 ? sliced : EMPTY_SUGGESTIONS);
                             setSelectedIndex(0);
-                            setIsOpen(results.length > 0);
-                            updateDropdownPosition();
+                            setIsOpen(nextOpen);
+                            if (nextOpen) updateDropdownPosition();
                         }
                     }, 60);
                 } else {
                     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-                    setSuggestions([]);
-                    setIsOpen(false);
+                    if (isOpenRef.current) {
+                        isOpenRef.current = false;
+                        setSuggestions(EMPTY_SUGGESTIONS);
+                        setIsOpen(false);
+                    }
                 }
                 return;
             }
         }
 
         // Not inside a tag
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        lastQueryRef.current = '';
-        setActiveMatch(null);
-        setIsOpen(false);
-        setSuggestions([]);
-    }, [value, isOpen, updateDropdownPosition]);
-
-    useEffect(() => {
-        checkCaretForTag();
-        return () => {
-            if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        };
-    }, [value, checkCaretForTag]);
+        if (hasActiveMatchRef.current || isOpenRef.current) {
+            closeAutocomplete();
+        }
+    }, [value, updateDropdownPosition, closeAutocomplete]);
 
     // Insert selected card tag
     const selectCard = (cardName: string) => {
@@ -228,11 +263,8 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
         const replacement = `[[${cardName}]] `;
         const newValue = `${before}${replacement}${after}`;
 
+        closeAutocomplete();
         onChange(newValue);
-        setIsOpen(false);
-        setSuggestions([]);
-        setActiveMatch(null);
-        lastQueryRef.current = '';
 
         // Restore focus and cursor position right after '[[Card Name]] '
         requestAnimationFrame(() => {
@@ -240,6 +272,13 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
             const newPos = before.length + replacement.length;
             textarea.setSelectionRange(newPos, newPos);
         });
+    };
+
+    const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+        const nextVal = e.target.value;
+        const cursorPos = e.target.selectionStart;
+        onChange(nextVal);
+        checkCaretForTag(nextVal, cursorPos);
     };
 
     // Keyboard navigation in suggestions dropdown
@@ -272,7 +311,7 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
         if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
-            setIsOpen(false);
+            closeAutocomplete();
             return;
         }
     };
@@ -290,10 +329,10 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                 <textarea
                     ref={textareaRef}
                     value={value}
-                    onChange={(e) => onChange(e.target.value)}
+                    onChange={handleChange}
                     onKeyDown={handleKeyDown}
                     onKeyUp={handleKeyUp}
-                    onClick={checkCaretForTag}
+                    onClick={() => checkCaretForTag()}
                     rows={rows}
                     disabled={disabled}
                     placeholder={placeholder}
@@ -306,7 +345,7 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                     data-gramm="false"
                     data-enable-grammarly="false"
                     style={{ fontVariantLigatures: 'none' }}
-                    className={`w-full bg-slate-950/70 border border-purple-500/20 rounded-xl p-3 text-slate-200 font-mono text-sm focus:ring-2 focus:ring-purple-500/30 focus:border-purple-500/60 outline-none transition-all resize-y leading-relaxed ${className}`}
+                    className={`w-full bg-slate-950/70 border border-purple-500/20 rounded-xl p-3 text-slate-200 font-mono text-sm focus:ring-2 focus:ring-purple-500/30 focus:border-purple-500/60 outline-none transition-colors resize-y leading-relaxed ${className}`}
                 />
             </div>
 
@@ -331,7 +370,7 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
                         <button
                             type="button"
                             tabIndex={-1}
-                            onClick={() => setIsOpen(false)}
+                            onClick={closeAutocomplete}
                             className="text-slate-400 hover:text-white cursor-pointer"
                         >
                             <X size={12} />
@@ -367,6 +406,6 @@ export const CardTagAutocompleteTextarea: React.FC<CardTagAutocompleteTextareaPr
             )}
         </div>
     );
-};
+});
 
 export default CardTagAutocompleteTextarea;

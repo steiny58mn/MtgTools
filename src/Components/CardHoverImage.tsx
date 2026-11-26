@@ -1,4 +1,4 @@
-﻿import { useState, useRef, useEffect, type MouseEvent, type ReactNode } from 'react';
+import { useState, useRef, useEffect, memo, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 interface CardHoverImageProps {
@@ -13,7 +13,7 @@ interface CardHoverImageProps {
     children?: ReactNode;
 }
 
-export default function CardHoverImage({
+const CardHoverImage = memo(function CardHoverImage({
     src,
     alt,
     className = '',
@@ -37,6 +37,10 @@ export default function CardHoverImage({
             timerRef.current = null;
         }
     };
+
+    useEffect(() => {
+        return () => clearTimer();
+    }, []);
 
     const updatePosition = (clientX: number, clientY: number) => {
         const width = Math.min(popoutWidth, window.innerWidth - 32);
@@ -93,8 +97,10 @@ export default function CardHoverImage({
         setIsHovered(false);
     };
 
-    // Hide if window scrolls or user presses Esc
+    // Only attach window scroll/keydown listeners while the hover popout is active
     useEffect(() => {
+        if (!isHovered) return;
+
         const handleScroll = () => {
             clearTimer();
             setIsHovered(false);
@@ -110,11 +116,10 @@ export default function CardHoverImage({
         window.addEventListener('keydown', handleKeyDown);
 
         return () => {
-            clearTimer();
             window.removeEventListener('scroll', handleScroll, true);
             window.removeEventListener('keydown', handleKeyDown);
         };
-    }, []);
+    }, [isHovered]);
 
     const largeImage = popoutSrc || src;
 
@@ -172,4 +177,6 @@ export default function CardHoverImage({
             {portalPopup}
         </>
     );
-}
+});
+
+export default CardHoverImage;

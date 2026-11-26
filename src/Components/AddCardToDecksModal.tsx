@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, memo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
     X, 
@@ -28,6 +28,273 @@ interface AddCardToDecksModalProps {
     onRemoveCardFromDeck: (deckId: string, cardName: string) => void;
 }
 
+interface CompatibleDeckItemProps {
+    deck: CommanderDeck;
+    idx: number;
+    cardName: string;
+    comment: string;
+    isCardsExpanded: boolean;
+    isDecklistExpanded: boolean;
+    onCommentChange: (deckId: string, val: string) => void;
+    onInsertCardTag: (deckId: string, cardName: string) => void;
+    onToggleDeckCards: (deckId: string) => void;
+    onToggleDecklist: (deckId: string) => void;
+    onOpenGallery: (deck: CommanderDeck) => void;
+    onRemoveCardFromDeck: (deckId: string, cardName: string) => void;
+}
+
+const CompatibleDeckItem = memo(function CompatibleDeckItem({
+    deck,
+    idx,
+    cardName,
+    comment,
+    isCardsExpanded,
+    isDecklistExpanded,
+    onCommentChange,
+    onInsertCardTag,
+    onToggleDeckCards,
+    onToggleDecklist,
+    onOpenGallery,
+    onRemoveCardFromDeck
+}: CompatibleDeckItemProps) {
+    const isAlreadyAdded = useMemo(() => {
+        const lower = cardName.toLowerCase();
+        return Boolean(deck.cardsAdded?.some(c => c.cardName.toLowerCase() === lower));
+    }, [deck.cardsAdded, cardName]);
+
+    const cardsAlreadyInDeck = deck.cardsAdded || [];
+
+    const cleanDeckCards = useMemo(() => {
+        return (deck.deckCards || []).filter(c => !(c.category || '').toLowerCase().includes('maybe'));
+    }, [deck.deckCards]);
+
+    const cleanDeckCardsCount = useMemo(() => {
+        return cleanDeckCards.reduce((sum, c) => sum + (c.quantity || 1), 0);
+    }, [cleanDeckCards]);
+
+    const handleTextChange = useCallback((val: string) => {
+        onCommentChange(deck.id, val);
+    }, [deck.id, onCommentChange]);
+
+    const handleDeckCardClick = useCallback((clickedCardName: string) => {
+        onInsertCardTag(deck.id, clickedCardName);
+    }, [deck.id, onInsertCardTag]);
+
+    const commanderFullImg = deck.imageUrl?.includes('scryfall.io') && deck.imageUrl?.includes('/art_crop/')
+        ? deck.imageUrl.replace('/art_crop/', '/normal/')
+        : (deck.imageUrl || (deck.commanderName ? `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(deck.commanderName)}&format=image` : ''));
+
+    const thumbSrc = deck.imageUrl || commanderFullImg;
+    const colorNickname = useMemo(() => getColorComboNickname(deck.colorIdentity), [deck.colorIdentity]);
+
+    return (
+        <div
+            className={`p-4 rounded-2xl border transition-colors flex flex-col justify-between ${
+                isAlreadyAdded
+                    ? 'bg-purple-950/25 border-purple-500/40 shadow-md'
+                    : 'bg-slate-950/50 border-purple-500/15 hover:border-purple-500/30'
+            }`}
+        >
+            <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                        {thumbSrc ? (
+                            <div className="w-10 h-10 rounded-lg overflow-hidden border border-purple-500/20 shrink-0 relative">
+                                <CardHoverImage
+                                    src={thumbSrc}
+                                    popoutSrc={commanderFullImg}
+                                    alt={deck.commanderName || deck.name}
+                                    className="w-full h-full object-cover rounded-lg cursor-zoom-in"
+                                    popoutWidth={340}
+                                    delayMs={250}
+                                />
+                            </div>
+                        ) : (
+                            <div className="w-10 h-10 rounded-lg bg-purple-900/30 border border-purple-500/20 flex items-center justify-center shrink-0">
+                                <Shield size={18} className="text-purple-400" />
+                            </div>
+                        )}
+
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                <h5 className="text-xs font-bold text-white truncate" title={deck.name}>
+                                    {deck.name}
+                                </h5>
+                                {isAlreadyAdded && (
+                                    <span className="px-1.5 py-0.2 text-[9px] uppercase font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded">
+                                        In Deck
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-[11px] text-purple-300 font-mono truncate" title={`${deck.commanderName} (${colorNickname})`}>
+                                {deck.commanderName} <span className="text-slate-400">({colorNickname})</span>
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* Right-side controls: added cards pill button + decklist button + trash button */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        {cardsAlreadyInDeck.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => onToggleDeckCards(deck.id)}
+                                tabIndex={-1}
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-medium flex items-center gap-1 transition-colors border cursor-pointer ${
+                                    isCardsExpanded
+                                        ? 'bg-purple-600/30 text-purple-200 border-purple-500/40 shadow-sm'
+                                        : 'bg-slate-900/80 text-slate-300 hover:text-white border-purple-500/20 hover:border-purple-500/40 hover:bg-slate-800'
+                                }`}
+                                title={isCardsExpanded ? `Hide ${cardsAlreadyInDeck.length} cards in review for ${deck.name}` : `View ${cardsAlreadyInDeck.length} cards in review for ${deck.name}`}
+                            >
+                                <span>{cardsAlreadyInDeck.length} added</span>
+                                {isCardsExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                            </button>
+                        )}
+
+                        {cleanDeckCards.length > 0 && (
+                            <div className="flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => onToggleDecklist(deck.id)}
+                                    tabIndex={-1}
+                                    className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-medium flex items-center gap-1 transition-colors border cursor-pointer ${
+                                        isDecklistExpanded
+                                            ? 'bg-indigo-600/30 text-indigo-200 border-indigo-500/40 shadow-sm'
+                                            : 'bg-slate-900/80 text-slate-300 hover:text-white border-indigo-500/20 hover:border-indigo-500/40 hover:bg-slate-800'
+                                    }`}
+                                    title={isDecklistExpanded ? `Hide deck cards for ${deck.name}` : `View ${cleanDeckCardsCount} deck cards for ${deck.name}`}
+                                >
+                                    <Layers size={11} className="text-indigo-400" />
+                                    <span>{cleanDeckCardsCount} in deck</span>
+                                    {isDecklistExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => onOpenGallery(deck)}
+                                    tabIndex={-1}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-indigo-300 hover:bg-slate-800 border border-indigo-500/20 transition-colors cursor-pointer"
+                                    title={`Open visual card gallery for ${deck.name} to view and read all cards in a grid`}
+                                >
+                                    <Eye size={12} />
+                                </button>
+                            </div>
+                        )}
+
+                        {isAlreadyAdded && (
+                            <button
+                                type="button"
+                                onClick={() => onRemoveCardFromDeck(deck.id, cardName)}
+                                tabIndex={-1}
+                                className="p-1.5 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-500/10 transition-colors text-xs"
+                                title={`Remove ${cardName} from ${deck.name}`}
+                            >
+                                <Trash2 size={13} />
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {/* Expanded drawer of cards already added to this deck */}
+                {cardsAlreadyInDeck.length > 0 && (
+                    <AnimatePresence>
+                        {isCardsExpanded && (
+                            <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.15 }}
+                                className="overflow-hidden bg-slate-950/80 rounded-xl p-2.5 border border-purple-500/20 space-y-2 max-h-48 overflow-y-auto"
+                            >
+                                <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider flex items-center justify-between">
+                                    <span>Cards Added to {deck.name}:</span>
+                                    <span className="font-mono text-purple-300">({cardsAlreadyInDeck.length})</span>
+                                </div>
+                                <div className="space-y-2 divide-y divide-purple-500/10">
+                                    {cardsAlreadyInDeck.map((item, cIdx) => {
+                                        const itemFullImg = item.imageUrl || `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(item.cardName)}&format=image`;
+                                        return (
+                                            <div key={cIdx} className="pt-1.5 first:pt-0 flex items-start justify-between gap-2 text-xs">
+                                                <div className="min-w-0 flex items-start gap-2">
+                                                    <div className="w-5 h-7 shrink-0 rounded overflow-hidden border border-purple-500/20 bg-slate-950 mt-0.5 relative">
+                                                        <CardHoverImage
+                                                            src={itemFullImg}
+                                                            popoutSrc={itemFullImg}
+                                                            alt={item.cardName}
+                                                            className="w-full h-full object-cover cursor-zoom-in"
+                                                            popoutWidth={320}
+                                                            delayMs={200}
+                                                        />
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <span className="font-bold text-white block truncate" title={item.cardName}>
+                                                            {item.cardName}
+                                                        </span>
+                                                        {item.comments ? (
+                                                            <p className="text-[11px] text-slate-300 font-mono italic break-words line-clamp-2">
+                                                                "{item.comments}"
+                                                            </p>
+                                                        ) : (
+                                                            <span className="text-[10px] text-slate-500 italic">No notes</span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onRemoveCardFromDeck(deck.id, item.cardName)}
+                                                    tabIndex={-1}
+                                                    className="text-slate-500 hover:text-rose-400 p-1 shrink-0 transition-colors"
+                                                    title={`Remove ${item.cardName} from ${deck.name}`}
+                                                >
+                                                    <Trash2 size={11} />
+                                                </button>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+                )}
+
+                {/* Deck Comment Box */}
+                <div>
+                    <CardTagAutocompleteTextarea
+                        value={comment}
+                        onChange={handleTextChange}
+                        placeholder={`Note for ${deck.name} (e.g. Cuts [[Cultivate]] for this)...`}
+                        rows={2}
+                        tabIndex={idx + 1}
+                    />
+                </div>
+
+                {/* Collapsible panel of full decklist cards from MtgDeckbuilder */}
+                {cleanDeckCards.length > 0 && (
+                    <AnimatePresence>
+                        {isDecklistExpanded && (
+                            <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.15 }}
+                                className="overflow-hidden pt-1"
+                            >
+                                <DeckCardsBreakdown
+                                    cards={cleanDeckCards}
+                                    deck={deck}
+                                    deckName={deck.name}
+                                    maxHeightClass="max-h-60"
+                                    onCardClick={handleDeckCardClick}
+                                />
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+                )}
+            </div>
+        </div>
+    );
+});
+
 export default function AddCardToDecksModal({
     card,
     decks,
@@ -38,17 +305,22 @@ export default function AddCardToDecksModal({
 }: AddCardToDecksModalProps) {
     const [faceIndex, setFaceIndex] = useState(0);
     const [deckComments, setDeckComments] = useState<Record<string, string>>({});
+    const deckCommentsRef = useRef<Record<string, string>>({});
     const [showIncompatible, setShowIncompatible] = useState(false);
     const [expandedDeckCards, setExpandedDeckCards] = useState<Record<string, boolean>>({});
     const [expandedDecklists, setExpandedDecklists] = useState<Record<string, boolean>>({});
     const [galleryModalDeck, setGalleryModalDeck] = useState<CommanderDeck | null>(null);
 
-    const toggleDecklist = (deckId: string) => {
+    useEffect(() => {
+        deckCommentsRef.current = deckComments;
+    }, [deckComments]);
+
+    const toggleDecklist = useCallback((deckId: string) => {
         setExpandedDecklists(prev => ({
             ...prev,
             [deckId]: !prev[deckId]
         }));
-    };
+    }, []);
 
     // Compatible decks ordered strictly in alphabetical order by name
     const compatibleDecks = useMemo(() => {
@@ -82,12 +354,12 @@ export default function AddCardToDecksModal({
         return withCards.length > 0 && withCards.every(d => expandedDeckCards[d.id]);
     }, [compatibleDecks, expandedDeckCards]);
 
-    const toggleDeckCards = (deckId: string) => {
+    const toggleDeckCards = useCallback((deckId: string) => {
         setExpandedDeckCards(prev => ({
             ...prev,
             [deckId]: !prev[deckId]
         }));
-    };
+    }, []);
 
     const toggleAllDeckCards = () => {
         if (allDeckCardsExpanded) {
@@ -117,6 +389,7 @@ export default function AddCardToDecksModal({
                     initialComments[deck.id] = evalItem.comments || '';
                 }
             });
+            deckCommentsRef.current = initialComments;
             setDeckComments(initialComments);
         }
     }, [isOpen, cardId]);
@@ -124,26 +397,27 @@ export default function AddCardToDecksModal({
     // Add card only to legal decks that have text in their text boxes, then close modal
     const handleAddAll = useCallback(() => {
         if (!card) return;
+        const currentComments = deckCommentsRef.current;
         const decksToAdd = compatibleDecks.filter(deck => {
-            const comment = deckComments[deck.id];
+            const comment = currentComments[deck.id];
             return comment && comment.trim().length > 0;
         });
 
         decksToAdd.forEach(deck => {
-            const comment = deckComments[deck.id]!.trim();
+            const comment = currentComments[deck.id]!.trim();
             onAddCardToDeck(deck.id, card, comment);
         });
 
         onClose();
-    }, [card, compatibleDecks, deckComments, onAddCardToDeck, onClose]);
+    }, [card, compatibleDecks, onAddCardToDeck, onClose]);
 
     // Handle keyboard shortcuts:
     // - Escape to close
     // - Ctrl+Enter / Cmd+Enter, Ctrl+S / Cmd+S, or Alt+S to save all typed notes and close modal
     useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (!isOpen) return;
+        if (!isOpen) return;
 
+        const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
                 onClose();
@@ -200,6 +474,34 @@ export default function AddCardToDecksModal({
         };
     }, [isOpen]);
 
+    const handleRemoveCardFromDeck = useCallback((deckId: string, cardNameToRemove: string) => {
+        onRemoveCardFromDeck(deckId, cardNameToRemove);
+    }, [onRemoveCardFromDeck]);
+
+    const handleCommentChange = useCallback((deckId: string, val: string) => {
+        setDeckComments(prev => {
+            if (prev[deckId] === val) return prev;
+            const next = { ...prev, [deckId]: val };
+            deckCommentsRef.current = next;
+            return next;
+        });
+    }, []);
+
+    const handleInsertCardTag = useCallback((deckId: string, cardNameToInsert: string) => {
+        setDeckComments(prev => {
+            const currentText = prev[deckId] || '';
+            const toInsert = `[[${cardNameToInsert}]]`;
+            const newText = currentText ? `${currentText} ${toInsert}` : toInsert;
+            const next = { ...prev, [deckId]: newText };
+            deckCommentsRef.current = next;
+            return next;
+        });
+    }, []);
+
+    const handleOpenGallery = useCallback((deck: CommanderDeck) => {
+        setGalleryModalDeck(deck);
+    }, []);
+
     if (!isOpen || !card) return null;
 
     // Only cards where the back has a distinct physical image (transform / modal_dfc) can flip
@@ -239,14 +541,6 @@ export default function AddCardToDecksModal({
     const handleToggleFace = () => {
         if (!hasDifferentBack) return;
         setFaceIndex(prev => (prev === 0 ? 1 : 0));
-    };
-
-    const handleRemoveCardFromDeck = (deckId: string, cardNameToRemove: string) => {
-        onRemoveCardFromDeck(deckId, cardNameToRemove);
-    };
-
-    const handleCommentChange = (deckId: string, val: string) => {
-        setDeckComments(prev => ({ ...prev, [deckId]: val }));
     };
 
     return (
@@ -420,243 +714,25 @@ export default function AddCardToDecksModal({
                                     </p>
                                 </div>
                             ) : (
-                                /* 2 decks per row grid to save space */
+                                /* 2 decks per row grid to save space - each item is memoized so typing only updates that 1 deck */
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[500px] overflow-y-auto pr-1">
-                                    {compatibleDecks.map((deck, idx) => {
-                                        const isAlreadyAdded = deck.cardsAdded?.some(
-                                            c => c.cardName.toLowerCase() === card.name.toLowerCase()
-                                        );
-                                        const cardsAlreadyInDeck = deck.cardsAdded || [];
-                                        const isCardsExpanded = Boolean(expandedDeckCards[deck.id]);
-                                        const isDecklistExpanded = Boolean(expandedDecklists[deck.id]);
-                                        const cleanDeckCards = (deck.deckCards || []).filter(c => !(c.category || '').toLowerCase().includes('maybe'));
-                                        const cleanDeckCardsCount = cleanDeckCards.reduce((sum, c) => sum + (c.quantity || 1), 0);
-
-                                        return (
-                                            <div
-                                                key={deck.id || `comp_deck_${idx}`}
-                                                className={`p-4 rounded-2xl border transition-all flex flex-col justify-between ${
-                                                    isAlreadyAdded
-                                                        ? 'bg-purple-950/25 border-purple-500/40 shadow-md'
-                                                        : 'bg-slate-950/50 border-purple-500/15 hover:border-purple-500/30'
-                                                }`}
-                                            >
-                                                <div className="space-y-3">
-                                                    <div className="flex items-start justify-between gap-2">
-                                                        <div className="flex items-center gap-3 min-w-0">
-                                                            {(() => {
-                                                                const commanderFullImg = deck.imageUrl?.includes('scryfall.io') && deck.imageUrl?.includes('/art_crop/')
-                                                                    ? deck.imageUrl.replace('/art_crop/', '/normal/')
-                                                                    : (deck.imageUrl || (deck.commanderName ? `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(deck.commanderName)}&format=image` : ''));
-
-                                                                const thumbSrc = deck.imageUrl || commanderFullImg;
-
-                                                                if (thumbSrc) {
-                                                                    return (
-                                                                        <div className="w-10 h-10 rounded-lg overflow-hidden border border-purple-500/20 shrink-0 relative">
-                                                                            <CardHoverImage
-                                                                                src={thumbSrc}
-                                                                                popoutSrc={commanderFullImg}
-                                                                                alt={deck.commanderName || deck.name}
-                                                                                className="w-full h-full object-cover rounded-lg cursor-zoom-in"
-                                                                                popoutWidth={340}
-                                                                                delayMs={250}
-                                                                            />
-                                                                        </div>
-                                                                    );
-                                                                }
-
-                                                                return (
-                                                                    <div className="w-10 h-10 rounded-lg bg-purple-900/30 border border-purple-500/20 flex items-center justify-center shrink-0">
-                                                                        <Shield size={18} className="text-purple-400" />
-                                                                    </div>
-                                                                );
-                                                            })()}
-
-                                                            <div className="min-w-0">
-                                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                                    <h5 className="text-xs font-bold text-white truncate" title={deck.name}>
-                                                                        {deck.name}
-                                                                    </h5>
-                                                                    {isAlreadyAdded && (
-                                                                        <span className="px-1.5 py-0.2 text-[9px] uppercase font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded">
-                                                                            In Deck
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                                <p className="text-[11px] text-purple-300 font-mono truncate" title={`${deck.commanderName} (${getColorComboNickname(deck.colorIdentity)})`}>
-                                                                    {deck.commanderName} <span className="text-slate-400">({getColorComboNickname(deck.colorIdentity)})</span>
-                                                                </p>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Right-side controls: added cards pill button + decklist button + trash button */}
-                                                        <div className="flex items-center gap-1.5 shrink-0">
-                                                            {cardsAlreadyInDeck.length > 0 && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => toggleDeckCards(deck.id)}
-                                                                    tabIndex={-1}
-                                                                    className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-medium flex items-center gap-1 transition-all border cursor-pointer ${
-                                                                        isCardsExpanded
-                                                                            ? 'bg-purple-600/30 text-purple-200 border-purple-500/40 shadow-sm'
-                                                                            : 'bg-slate-900/80 text-slate-300 hover:text-white border-purple-500/20 hover:border-purple-500/40 hover:bg-slate-800'
-                                                                    }`}
-                                                                    title={isCardsExpanded ? `Hide ${cardsAlreadyInDeck.length} cards in review for ${deck.name}` : `View ${cardsAlreadyInDeck.length} cards in review for ${deck.name}`}
-                                                                >
-                                                                    <span>{cardsAlreadyInDeck.length} added</span>
-                                                                    {isCardsExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-                                                                </button>
-                                                            )}
-
-                                                            {cleanDeckCards.length > 0 && (
-                                                                <div className="flex items-center gap-1">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => toggleDecklist(deck.id)}
-                                                                        tabIndex={-1}
-                                                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-medium flex items-center gap-1 transition-all border cursor-pointer ${
-                                                                            isDecklistExpanded
-                                                                                ? 'bg-indigo-600/30 text-indigo-200 border-indigo-500/40 shadow-sm'
-                                                                                : 'bg-slate-900/80 text-slate-300 hover:text-white border-indigo-500/20 hover:border-indigo-500/40 hover:bg-slate-800'
-                                                                        }`}
-                                                                        title={isDecklistExpanded ? `Hide deck cards for ${deck.name}` : `View ${cleanDeckCardsCount} deck cards for ${deck.name}`}
-                                                                    >
-                                                                        <Layers size={11} className="text-indigo-400" />
-                                                                        <span>{cleanDeckCardsCount} in deck</span>
-                                                                        {isDecklistExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-                                                                    </button>
-
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => setGalleryModalDeck(deck)}
-                                                                        tabIndex={-1}
-                                                                        className="p-1 rounded-lg text-slate-400 hover:text-indigo-300 hover:bg-slate-800 border border-indigo-500/20 transition-all cursor-pointer"
-                                                                        title={`Open visual card gallery for ${deck.name} to view and read all cards in a grid`}
-                                                                    >
-                                                                        <Eye size={12} />
-                                                                    </button>
-                                                                </div>
-                                                            )}
-
-                                                            {isAlreadyAdded && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleRemoveCardFromDeck(deck.id, card.name)}
-                                                                    tabIndex={-1}
-                                                                    className="p-1.5 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-500/10 transition-colors text-xs"
-                                                                    title={`Remove ${card.name} from ${deck.name}`}
-                                                                >
-                                                                    <Trash2 size={13} />
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Expanded drawer of cards already added to this deck */}
-                                                    {cardsAlreadyInDeck.length > 0 && (
-                                                        <AnimatePresence>
-                                                            {isCardsExpanded && (
-                                                                <motion.div
-                                                                    initial={{ height: 0, opacity: 0 }}
-                                                                    animate={{ height: 'auto', opacity: 1 }}
-                                                                    exit={{ height: 0, opacity: 0 }}
-                                                                    transition={{ duration: 0.15 }}
-                                                                    className="overflow-hidden bg-slate-950/80 rounded-xl p-2.5 border border-purple-500/20 space-y-2 max-h-48 overflow-y-auto"
-                                                                >
-                                                                        <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider flex items-center justify-between">
-                                                                            <span>Cards Added to {deck.name}:</span>
-                                                                            <span className="font-mono text-purple-300">({cardsAlreadyInDeck.length})</span>
-                                                                        </div>
-                                                                        <div className="space-y-2 divide-y divide-purple-500/10">
-                                                                            {cardsAlreadyInDeck.map((item, cIdx) => {
-                                                                                const itemFullImg = item.imageUrl || `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(item.cardName)}&format=image`;
-                                                                                return (
-                                                                                    <div key={cIdx} className="pt-1.5 first:pt-0 flex items-start justify-between gap-2 text-xs">
-                                                                                        <div className="min-w-0 flex items-start gap-2">
-                                                                                            <div className="w-5 h-7 shrink-0 rounded overflow-hidden border border-purple-500/20 bg-slate-950 mt-0.5 relative">
-                                                                                                <CardHoverImage
-                                                                                                    src={itemFullImg}
-                                                                                                    popoutSrc={itemFullImg}
-                                                                                                    alt={item.cardName}
-                                                                                                    className="w-full h-full object-cover cursor-zoom-in"
-                                                                                                    popoutWidth={320}
-                                                                                                    delayMs={200}
-                                                                                                />
-                                                                                            </div>
-                                                                                            <div className="min-w-0">
-                                                                                                <span className="font-bold text-white block truncate" title={item.cardName}>
-                                                                                                    {item.cardName}
-                                                                                                </span>
-                                                                                                {item.comments ? (
-                                                                                                    <p className="text-[11px] text-slate-300 font-mono italic break-words line-clamp-2">
-                                                                                                        "{item.comments}"
-                                                                                                    </p>
-                                                                                                ) : (
-                                                                                                    <span className="text-[10px] text-slate-500 italic">No notes</span>
-                                                                                                )}
-                                                                                            </div>
-                                                                                        </div>
-                                                                                        <button
-                                                                                            type="button"
-                                                                                            onClick={() => handleRemoveCardFromDeck(deck.id, item.cardName)}
-                                                                                            tabIndex={-1}
-                                                                                            className="text-slate-500 hover:text-rose-400 p-1 shrink-0 transition-colors"
-                                                                                            title={`Remove ${item.cardName} from ${deck.name}`}
-                                                                                        >
-                                                                                            <Trash2 size={11} />
-                                                                                        </button>
-                                                                                    </div>
-                                                                                );
-                                                                            })}
-                                                                        </div>
-                                                                    </motion.div>
-                                                                )}
-                                                            </AnimatePresence>
-                                                    )}
-
-                                                    {/* Deck Comment Box */}
-                                                    <div>
-                                                        <CardTagAutocompleteTextarea
-                                                            value={deckComments[deck.id] || ''}
-                                                            onChange={(val) => handleCommentChange(deck.id, val)}
-                                                            placeholder={`Note for ${deck.name} (e.g. Cuts [[Cultivate]] for this)...`}
-                                                            rows={2}
-                                                            tabIndex={idx + 1}
-                                                        />
-                                                    </div>
-
-                                                    {/* Collapsible panel of full decklist cards from MtgDeckbuilder */}
-                                                    {cleanDeckCards.length > 0 && (
-                                                        <AnimatePresence>
-                                                            {isDecklistExpanded && (
-                                                                <motion.div
-                                                                    initial={{ height: 0, opacity: 0 }}
-                                                                    animate={{ height: 'auto', opacity: 1 }}
-                                                                    exit={{ height: 0, opacity: 0 }}
-                                                                    transition={{ duration: 0.15 }}
-                                                                    className="overflow-hidden pt-1"
-                                                                >
-                                                                    <DeckCardsBreakdown
-                                                                        cards={cleanDeckCards}
-                                                                        deck={deck}
-                                                                        deckName={deck.name}
-                                                                        maxHeightClass="max-h-60"
-                                                                        onCardClick={(cardName) => {
-                                                                            const currentText = deckComments[deck.id] || '';
-                                                                            const toInsert = `[[${cardName}]]`;
-                                                                            const newText = currentText ? `${currentText} ${toInsert}` : toInsert;
-                                                                            handleCommentChange(deck.id, newText);
-                                                                        }}
-                                                                    />
-                                                                </motion.div>
-                                                            )}
-                                                        </AnimatePresence>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
+                                    {compatibleDecks.map((deck, idx) => (
+                                        <CompatibleDeckItem
+                                            key={deck.id || `comp_deck_${idx}`}
+                                            deck={deck}
+                                            idx={idx}
+                                            cardName={card.name}
+                                            comment={deckComments[deck.id] || ''}
+                                            isCardsExpanded={Boolean(expandedDeckCards[deck.id])}
+                                            isDecklistExpanded={Boolean(expandedDecklists[deck.id])}
+                                            onCommentChange={handleCommentChange}
+                                            onInsertCardTag={handleInsertCardTag}
+                                            onToggleDeckCards={toggleDeckCards}
+                                            onToggleDecklist={toggleDecklist}
+                                            onOpenGallery={handleOpenGallery}
+                                            onRemoveCardFromDeck={handleRemoveCardFromDeck}
+                                        />
+                                    ))}
                                 </div>
                             )}
                         </div>
@@ -757,10 +833,7 @@ export default function AddCardToDecksModal({
                 deck={galleryModalDeck}
                 onCardClick={(cardName) => {
                     if (!galleryModalDeck) return;
-                    const currentText = deckComments[galleryModalDeck.id] || '';
-                    const toInsert = `[[${cardName}]]`;
-                    const newText = currentText ? `${currentText} ${toInsert}` : toInsert;
-                    handleCommentChange(galleryModalDeck.id, newText);
+                    handleInsertCardTag(galleryModalDeck.id, cardName);
                 }}
             />
         </AnimatePresence>
