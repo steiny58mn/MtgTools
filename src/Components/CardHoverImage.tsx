@@ -73,16 +73,13 @@ const CardHoverImage = memo(function CardHoverImage({
 
     const handleMouseEnter = (e: MouseEvent<HTMLElement>) => {
         lastCoordsRef.current = { x: e.clientX, y: e.clientY };
-        updatePosition(e.clientX, e.clientY);
         clearTimer();
-        if (delayMs <= 0) {
+        // Enforce at least an 80ms hover-intent delay so scrolling elements past the cursor never triggers React state updates
+        const effectiveDelay = Math.max(delayMs, 80);
+        timerRef.current = setTimeout(() => {
+            updatePosition(lastCoordsRef.current.x, lastCoordsRef.current.y);
             setIsHovered(true);
-        } else {
-            timerRef.current = setTimeout(() => {
-                updatePosition(lastCoordsRef.current.x, lastCoordsRef.current.y);
-                setIsHovered(true);
-            }, delayMs);
-        }
+        }, effectiveDelay);
     };
 
     const handleMouseMove = (e: MouseEvent<HTMLElement>) => {
@@ -94,7 +91,9 @@ const CardHoverImage = memo(function CardHoverImage({
 
     const handleMouseLeave = () => {
         clearTimer();
-        setIsHovered(false);
+        if (isHovered) {
+            setIsHovered(false);
+        }
     };
 
     // Only attach window scroll/keydown listeners while the hover popout is active
@@ -168,6 +167,7 @@ const CardHoverImage = memo(function CardHoverImage({
                 src={src}
                 alt={alt}
                 loading={loading}
+                decoding="async"
                 className={`cursor-zoom-in transition-transform duration-200 hover:brightness-105 ${className}`}
                 onMouseEnter={handleMouseEnter}
                 onMouseMove={handleMouseMove}

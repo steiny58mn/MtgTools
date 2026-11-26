@@ -89,6 +89,7 @@ const CompatibleDeckItem = memo(function CompatibleDeckItem({
 
     return (
         <div
+            style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 148px' }}
             className={`p-4 rounded-2xl border transition-colors flex flex-col justify-between ${
                 isAlreadyAdded
                     ? 'bg-purple-950/25 border-purple-500/40 shadow-md'
@@ -545,16 +546,16 @@ export default function AddCardToDecksModal({
 
     return (
         <AnimatePresence>
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-6 bg-slate-950/85 backdrop-blur-md overflow-y-auto">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-6 bg-slate-950/90">
                 <motion.div
                     initial={{ opacity: 0, scale: 0.95, y: 10 }}
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                    transition={{ duration: 0.2 }}
+                    transition={{ duration: 0.15 }}
                     className="relative w-full max-w-5xl max-h-[92vh] flex flex-col bg-slate-900 border border-purple-500/30 rounded-3xl shadow-2xl overflow-hidden my-auto"
                 >
                     {/* Header */}
-                    <div className="p-4 sm:p-5 border-b border-purple-500/20 bg-slate-950/60 flex items-center justify-between gap-4">
+                    <div className="p-4 sm:p-5 border-b border-purple-500/20 bg-slate-950/60 flex items-center justify-between gap-4 shrink-0">
                         <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-2xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-300 font-bold">
                                 <Plus size={20} />
@@ -582,10 +583,10 @@ export default function AddCardToDecksModal({
                         </button>
                     </div>
 
-                    {/* Scrollable Body */}
-                    <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+                    {/* Single Hardware-Accelerated Scrollable Body */}
+                    <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-6">
                         {/* Expanded Card Preview Section */}
-                        <div className="glass bg-slate-950/40 p-4 sm:p-5 rounded-2xl border border-purple-500/20">
+                        <div className="bg-slate-950/75 p-4 sm:p-5 rounded-2xl border border-purple-500/20">
                             <div className="flex flex-col sm:flex-row gap-5 items-start">
                                 {/* Card image preview with hover popout */}
                                 <div className="shrink-0 relative mx-auto sm:mx-0">
@@ -697,7 +698,7 @@ export default function AddCardToDecksModal({
                             </div>
 
                             {decks.length === 0 ? (
-                                <div className="p-8 text-center glass rounded-2xl border border-purple-500/20 space-y-3">
+                                <div className="p-8 text-center bg-slate-950/60 rounded-2xl border border-purple-500/20 space-y-3">
                                     <AlertCircle className="mx-auto text-purple-400" size={32} />
                                     <p className="text-sm text-slate-300 font-medium">
                                         No Commander decks found in your tracker.
@@ -707,15 +708,15 @@ export default function AddCardToDecksModal({
                                     </p>
                                 </div>
                             ) : compatibleDecks.length === 0 ? (
-                                <div className="p-8 text-center glass rounded-2xl border border-rose-500/20 bg-rose-950/10 space-y-2">
+                                <div className="p-8 text-center rounded-2xl border border-rose-500/20 bg-rose-950/10 space-y-2">
                                     <p className="text-sm font-bold text-rose-300">No Legal Decks by Color Identity</p>
                                     <p className="text-xs text-slate-400 max-w-md mx-auto">
                                         None of your {decks.length} Commander decks include all colors required by <strong className="text-white">{card.name}</strong> ({colorComboNickname}).
                                     </p>
                                 </div>
                             ) : (
-                                /* 2 decks per row grid to save space - each item is memoized so typing only updates that 1 deck */
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[500px] overflow-y-auto pr-1">
+                                /* 2 decks per row grid - flows smoothly in the modal's single scroll container */
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     {compatibleDecks.map((deck, idx) => (
                                         <CompatibleDeckItem
                                             key={deck.id || `comp_deck_${idx}`}
@@ -826,16 +827,17 @@ export default function AddCardToDecksModal({
                 </motion.div>
             </div>
 
-            {/* Pop-out Visual Card Gallery Modal */}
-            <DeckVisualGalleryModal
-                isOpen={Boolean(galleryModalDeck)}
-                onClose={() => setGalleryModalDeck(null)}
-                deck={galleryModalDeck}
-                onCardClick={(cardName) => {
-                    if (!galleryModalDeck) return;
-                    handleInsertCardTag(galleryModalDeck.id, cardName);
-                }}
-            />
+            {/* Pop-out Visual Card Gallery Modal - only mounted when active */}
+            {galleryModalDeck && (
+                <DeckVisualGalleryModal
+                    isOpen={true}
+                    onClose={() => setGalleryModalDeck(null)}
+                    deck={galleryModalDeck}
+                    onCardClick={(cardName) => {
+                        handleInsertCardTag(galleryModalDeck.id, cardName);
+                    }}
+                />
+            )}
         </AnimatePresence>
     );
 }

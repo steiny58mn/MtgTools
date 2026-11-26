@@ -395,14 +395,16 @@ export const DeckCardsBreakdown: React.FC<DeckCardsBreakdownProps> = memo(({
                 </div>
             </div>
 
-            {/* Pop-out Visual Gallery Modal */}
-            <DeckVisualGalleryModal
-                isOpen={isGalleryOpen}
-                onClose={() => setIsGalleryOpen(false)}
-                deck={deck || (activeDeckName ? { id: 'temp', name: activeDeckName, commanderName: '', colorIdentity: [] } : null)}
-                cards={enrichedCards}
-                onCardClick={onCardClick}
-            />
+            {/* Pop-out Visual Gallery Modal - only mounted when open */}
+            {isGalleryOpen && (
+                <DeckVisualGalleryModal
+                    isOpen={true}
+                    onClose={() => setIsGalleryOpen(false)}
+                    deck={deck || (activeDeckName ? { id: 'temp', name: activeDeckName, commanderName: '', colorIdentity: [] } : null)}
+                    cards={enrichedCards}
+                    onCardClick={onCardClick}
+                />
+            )}
         </>
     );
 });
