@@ -115,6 +115,79 @@ export function getColorComboNickname(colors: string[] | string): string {
     return COLOR_IDENTITY_NICKNAMES[sortedWubrg] || (sortedWubrg ? sortedWubrg : 'Colorless');
 }
 
+const BBCODE_HEADER_STYLE_MAP: Record<string, string> = {
+    '': 'Colorless',
+    'W': 'White',
+    'U': 'Blue',
+    'B': 'Black',
+    'R': 'Red',
+    'G': 'Green',
+    'WU': 'Azorius',
+    'WB': 'Orzhov',
+    'WR': 'Boros',
+    'WG': 'Selesnya',
+    'UB': 'Dimir',
+    'UR': 'Izzet',
+    'UG': 'Simic',
+    'BR': 'Rakdos',
+    'BG': 'Golgari',
+    'RG': 'Gruul',
+    'WUG': 'Bant',
+    'WUB': 'Esper',
+    'UBR': 'Grixis',
+    'BRG': 'Jund',
+    'WRG': 'Naya',
+    'WBG': 'Abzan',
+    'WUR': 'Jeskai',
+    'UBG': 'Sultai',
+    'WBR': 'Mardu',
+    'URG': 'Temur',
+    'UBRG': 'UBRG',
+    'WBRG': 'WBRG',
+    'WURG': 'WURG',
+    'WUBG': 'WUBG',
+    'WUBR': 'WUBR',
+    'WUBRG': 'WUBRG',
+};
+
+/**
+ * Resolves a color identity (array or string) into the canonical MTGNexus BBCode header style name:
+ * - 0 colors -> 'Colorless'
+ * - 1 color -> 'White', 'Blue', 'Black', 'Red', 'Green'
+ * - 2 & 3 colors -> Guild, Shard, or Wedge name ('Azorius', 'Boros', 'Abzan', 'Mardu', etc.)
+ * - 4 & 5 colors -> Canonical WUBRG letters ('UBRG', 'WBRG', 'WURG', 'WUBG', 'WUBR', 'WUBRG')
+ */
+export function getBbCodeHeaderStyleName(colors: string[] | string): string {
+    if (!colors) return 'Colorless';
+
+    const trimmed = Array.isArray(colors) ? colors.join('').trim() : String(colors).trim();
+    const existingMatch = Object.values(BBCODE_HEADER_STYLE_MAP).find(
+        v => v.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existingMatch && !/^[WUBRG]{2,3}$/i.test(trimmed)) {
+        return existingMatch;
+    }
+
+    const rawChars: string[] = Array.isArray(colors)
+        ? colors.map(c => String(c).trim().toUpperCase()).join('').split('')
+        : String(colors).trim().toUpperCase().split('');
+
+    const colorSet = new Set<string>();
+    for (const char of rawChars) {
+        if (WUBRG_ORDER[char] !== undefined) {
+            colorSet.add(char);
+        }
+    }
+
+    if (colorSet.size === 0) return 'Colorless';
+
+    const sortedWubrg = Array.from(colorSet)
+        .sort((a, b) => WUBRG_ORDER[a] - WUBRG_ORDER[b])
+        .join('');
+
+    return BBCODE_HEADER_STYLE_MAP[sortedWubrg] || sortedWubrg;
+}
+
 /**
  * Fetches all official Scryfall sets, filtered and sorted with newest released first.
  */
@@ -419,18 +492,19 @@ export function getMissingColors(cardColorIdentity: string[], deckColorIdentity:
  * Falls back to styled defaults if endpoint is not reachable.
  */
 export async function fetchSetReviewHeadersFromApi(colorCombo: string): Promise<Record<string, string>> {
+    const resolvedStyle = getBbCodeHeaderStyleName(colorCombo);
     const fallbackHeaders: Record<string, string> = {
         White: `[CENTER][HEADER style=White][SIZE=100]White Cards[/SIZE][/HEADER][/CENTER]`,
         Blue: `[CENTER][HEADER style=Blue][SIZE=100]Blue Cards[/SIZE][/HEADER][/CENTER]`,
         Black: `[CENTER][HEADER style=Black][SIZE=100]Black Cards[/SIZE][/HEADER][/CENTER]`,
         Red: `[CENTER][HEADER style=Red][SIZE=100]Red Cards[/SIZE][/HEADER][/CENTER]`,
         Green: `[CENTER][HEADER style=Green][SIZE=100]Green Cards[/SIZE][/HEADER][/CENTER]`,
-        Multicolor: `[CENTER][HEADER style=${colorCombo}][SIZE=100]Multicolor Cards[/SIZE][/HEADER][/CENTER]`,
+        Multicolor: `[CENTER][HEADER style=${resolvedStyle}][SIZE=100]Multicolor Cards[/SIZE][/HEADER][/CENTER]`,
         Colorless: `[CENTER][HEADER style=Colorless][SIZE=100]Colorless and Land Cards[/SIZE][/HEADER][/CENTER]`
     };
 
     try {
-        const res: Response = await fetch(`/api/SetReview?colorCombo=${encodeURIComponent(colorCombo)}`);
+        const res: Response = await fetch(`/api/SetReview?colorCombo=${encodeURIComponent(resolvedStyle)}`);
         if (!res.ok) return fallbackHeaders;
         const data = (await res.json()) as Record<string, string> | null;
         return data || fallbackHeaders;

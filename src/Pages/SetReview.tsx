@@ -15,7 +15,9 @@ import {
     User,
     ClipboardList,
     Download,
-    ArrowUpDown
+    ArrowUpDown,
+    ExternalLink,
+    Zap
 } from 'lucide-react';
 import { useAuth, AuthService } from '../Utilities/AuthService';
 import AuthModal from '../Components/AuthModal';
@@ -26,6 +28,7 @@ import {
     getScryfallSets,
     getCardsForSets,
     getColorComboNickname,
+    getBbCodeHeaderStyleName,
     enrichDeckCardsFromScryfall
 } from '../Utilities/ScryfallService';
 import SetSelector from '../Components/SetSelector';
@@ -56,8 +59,9 @@ const apiHeaderCache = new Map<string, Record<string, string>>();
  * /mtgtools/getbbcode?color={color}&bbCodeType=2
  */
 async function fetchSetReviewHeadersFromApi(colorCombo: string): Promise<Record<string, string>> {
-    if (apiHeaderCache.has(colorCombo)) {
-        return apiHeaderCache.get(colorCombo)!;
+    const resolvedStyle = getBbCodeHeaderStyleName(colorCombo);
+    if (apiHeaderCache.has(resolvedStyle)) {
+        return apiHeaderCache.get(resolvedStyle)!;
     }
 
     const fallback: Record<string, string> = {
@@ -66,12 +70,12 @@ async function fetchSetReviewHeadersFromApi(colorCombo: string): Promise<Record<
         Black: '[CENTER][HEADER style=Black][SIZE=100]Black Cards[/SIZE][/HEADER][/CENTER]',
         Red: '[CENTER][HEADER style=Red][SIZE=100]Red Cards[/SIZE][/HEADER][/CENTER]',
         Green: '[CENTER][HEADER style=Green][SIZE=100]Green Cards[/SIZE][/HEADER][/CENTER]',
-        Multicolor: `[CENTER][HEADER style=${colorCombo}][SIZE=100]Multicolor Cards[/SIZE][/HEADER][/CENTER]`,
+        Multicolor: `[CENTER][HEADER style=${resolvedStyle}][SIZE=100]Multicolor Cards[/SIZE][/HEADER][/CENTER]`,
         Colorless: '[CENTER][HEADER style=Colorless][SIZE=100]Colorless and Land Cards[/SIZE][/HEADER][/CENTER]'
     };
 
     try {
-        const url = `${apiPaths.GetBbCode}?color=${encodeURIComponent(colorCombo)}&bbCodeType=${ToolTypeCodes.SetReview}`;
+        const url = `${apiPaths.GetBbCode}?color=${encodeURIComponent(resolvedStyle)}&bbCodeType=${ToolTypeCodes.SetReview}`;
         const res = await fetch(url);
         if (res.ok) {
             const raw = await res.text();
@@ -96,14 +100,14 @@ async function fetchSetReviewHeadersFromApi(colorCombo: string): Promise<Record<
                     else if (/colorless/i.test(m)) parsedHeaders.Colorless = m;
                 }
             }
-            apiHeaderCache.set(colorCombo, parsedHeaders);
+            apiHeaderCache.set(resolvedStyle, parsedHeaders);
             return parsedHeaders;
         }
     } catch (err) {
-        console.warn(`Could not fetch BBCode headers for ${colorCombo} from API:`, err);
+        console.warn(`Could not fetch BBCode headers for ${resolvedStyle} from API:`, err);
     }
 
-    apiHeaderCache.set(colorCombo, fallback);
+    apiHeaderCache.set(resolvedStyle, fallback);
     return fallback;
 }
 
@@ -736,6 +740,8 @@ export default function SetReview() {
                     }
                 }
 
+                const rawThreadUrl = ((item.mtgNexusEditThreadUrl || item.nexusThreadUrl || '') as string).trim();
+
                 if (existingIdx !== -1) {
                     const existing = updated[existingIdx];
                     updated[existingIdx] = {
@@ -744,6 +750,7 @@ export default function SetReview() {
                         commanderName: effectiveCommanderName || existing.commanderName || deckName,
                         colorIdentity: colors.length > 0 ? colors : (existing.colorIdentity && existing.colorIdentity.length > 0 ? existing.colorIdentity : colors),
                         imageUrl: img || existing.imageUrl || '',
+                        nexusThreadUrl: rawThreadUrl || existing.nexusThreadUrl || undefined,
                         deckCards: enrichedMappedCards
                     };
                     updatedCount++;
@@ -754,6 +761,7 @@ export default function SetReview() {
                         commanderName: effectiveCommanderName || deckName,
                         colorIdentity: colors,
                         imageUrl: img,
+                        nexusThreadUrl: rawThreadUrl || undefined,
                         isCommander: true,
                         IsCommander: true,
                         cardsAdded: [],
@@ -775,6 +783,61 @@ export default function SetReview() {
         } finally {
             setIsImportingFromApi(false);
         }
+    };
+
+    // MTGNexus Userscript & Thread URL Sync Helpers
+    const [hasCopiedUserscript, setHasCopiedUserscript] = useState(false);
+
+    const formatMtgNexusSyncUrl = (rawUrl?: string): string => {
+        if (!rawUrl || !rawUrl.trim()) return 'https://www.mtgnexus.com';
+        let formatted = rawUrl.trim();
+        if (!/^https?:\/\//i.test(formatted)) {
+            formatted = `https://${formatted}`;
+        }
+        try {
+            const u = new URL(formatted);
+            if (u.hostname === 'mtgnexus.com') {
+                u.hostname = 'www.mtgnexus.com';
+            }
+            if (u.pathname.includes('posting.php') && u.searchParams.get('mode') === 'edit') {
+                u.searchParams.set('autoupdate', 'deck');
+                return u.toString();
+            }
+            let postId = u.searchParams.get('p');
+            if (!postId && u.hash) {
+                const match = u.hash.match(/p?(\d+)/i);
+                if (match) postId = match[1];
+            }
+            if (postId) {
+                return `https://${u.hostname}/posting.php?mode=edit&p=${postId}&autoupdate=deck`;
+            }
+            if (u.pathname.includes('viewtopic.php')) {
+                u.searchParams.set('autoupdate', 'deck');
+            }
+            return u.toString();
+        } catch {
+            return formatted;
+        }
+    };
+
+    const handleCopyUserscriptCode = async () => {
+        try {
+            const res = await fetch('/scripts/mtgnexus-deck-sync.user.js');
+            const scriptText = res.ok
+                ? await res.text()
+                : `// Install Tampermonkey and visit: ${window.location.origin}/scripts/mtgnexus-deck-sync.user.js`;
+            await navigator.clipboard.writeText(scriptText);
+            setHasCopiedUserscript(true);
+            setTimeout(() => setHasCopiedUserscript(false), 2500);
+        } catch (err) {
+            console.error('Failed to copy userscript:', err);
+        }
+    };
+
+    const handleUpdateDeckThreadUrl = (deckId: string, newUrl: string) => {
+        setDecks(prev =>
+            prev.map(d => (d.id === deckId ? { ...d, nexusThreadUrl: newUrl } : d))
+        );
     };
 
     // Set toggling handlers
@@ -859,17 +922,15 @@ export default function SetReview() {
     };
 
 
-    // Generate BBCode for MTGNexus with dynamic API headers
-    const handleGenerateBbCode = async (deckId: string) => {
-        const deck = decks.find(d => d.id === deckId);
-        if (!deck) return;
+    const ALL_DECKS_BBCODE_ID = '__ALL_DECKS__';
 
-        setIsGeneratingBbCode(true);
-
-        const colorCombo = deck.colorIdentity.length > 0 ? deck.colorIdentity.join('') : 'C';
-        const headers = await fetchSetReviewHeadersFromApi(colorCombo);
-
+    // Helper to build the formatted BBCode lines for a single Commander deck
+    const buildSingleDeckBbCodeLines = async (deck: CommanderDeck, includeDeckHeading: boolean): Promise<string[]> => {
         const cards = deck.cardsAdded || [];
+        if (cards.length === 0) return [];
+
+        const colorStyle = getBbCodeHeaderStyleName(deck.colorIdentity);
+        const headers = await fetchSetReviewHeadersFromApi(colorStyle);
 
         const whiteCards: DeckCardEvaluation[] = [];
         const blueCards: DeckCardEvaluation[] = [];
@@ -908,8 +969,11 @@ export default function SetReview() {
 
         const lines: string[] = [];
 
-        if (globalReviewIntro && globalReviewIntro.trim()) {
-            lines.push(globalReviewIntro.trim());
+        if (includeDeckHeading) {
+            const deckSubtitle = deck.commanderName && deck.commanderName.toLowerCase() !== deck.name.toLowerCase()
+                ? ` (${deck.commanderName})`
+                : '';
+            lines.push(`[CENTER][SIZE=130][B]${deck.name}${deckSubtitle}[/B][/SIZE][/CENTER]`);
             lines.push('');
         }
 
@@ -918,9 +982,9 @@ export default function SetReview() {
             lines.push(headerBb);
             lines.push('');
             sectionCards.forEach(c => {
-                lines.push(`[cards]${c.cardName}[/cards] - ${c.comments}`);
+                lines.push(`[card]${c.cardName}[/card] - ${c.comments}`);
+                lines.push('');
             });
-            lines.push('');
         };
 
         formatSection(headers.White, whiteCards);
@@ -931,7 +995,58 @@ export default function SetReview() {
         formatSection(headers.Multicolor, multicolorCards);
         formatSection(headers.Colorless, colorlessCards);
 
-        if (lines.length === 0) {
+        return lines;
+    };
+
+    // Generate BBCode for MTGNexus with dynamic API headers (single deck or all decks combined)
+    const handleGenerateBbCode = async (deckId: string) => {
+        setIsGeneratingBbCode(true);
+
+        if (deckId === ALL_DECKS_BBCODE_ID) {
+            const decksWithEvaluations = decks.filter(d => (d.cardsAdded?.length || 0) > 0);
+            if (decksWithEvaluations.length === 0) {
+                setGeneratedBbCode('No card evaluations added to any decks yet.');
+                setIsGeneratingBbCode(false);
+                return;
+            }
+
+            const combinedBlocks: string[] = [];
+            if (globalReviewIntro && globalReviewIntro.trim()) {
+                combinedBlocks.push(globalReviewIntro.trim());
+            }
+
+            const deckSections = await Promise.all(
+                decksWithEvaluations.map(async (deck) => {
+                    const sectionLines = await buildSingleDeckBbCodeLines(deck, true);
+                    return sectionLines.join('\n').trim();
+                })
+            );
+
+            deckSections.forEach(sec => {
+                if (sec) combinedBlocks.push(sec);
+            });
+
+            setGeneratedBbCode(combinedBlocks.join('\n\n[HR][/HR]\n\n').trim());
+            setIsGeneratingBbCode(false);
+            return;
+        }
+
+        const deck = decks.find(d => d.id === deckId);
+        if (!deck) {
+            setIsGeneratingBbCode(false);
+            return;
+        }
+
+        const lines: string[] = [];
+        if (globalReviewIntro && globalReviewIntro.trim()) {
+            lines.push(globalReviewIntro.trim());
+            lines.push('');
+        }
+
+        const deckLines = await buildSingleDeckBbCodeLines(deck, false);
+        lines.push(...deckLines);
+
+        if (deckLines.length === 0) {
             setGeneratedBbCode(`No card evaluations added to "${deck.name}" yet.`);
         } else {
             setGeneratedBbCode(lines.join('\n').trim());
@@ -965,8 +1080,56 @@ export default function SetReview() {
         setTimeout(() => setHasCopied(false), 2000);
     };
 
+    // Export current BBCode (or switch to All Decks and export) as a .txt file
+    const handleDownloadBbCodeTxt = async (exportAllDecks = false) => {
+        let contentToDownload = generatedBbCode;
+        let filenameLabel = 'deck';
+
+        if (exportAllDecks || selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID) {
+            setSelectedDeckIdForBbCode(ALL_DECKS_BBCODE_ID);
+            const decksWithEvaluations = decks.filter(d => (d.cardsAdded?.length || 0) > 0);
+            if (decksWithEvaluations.length === 0) return;
+
+            const combinedBlocks: string[] = [];
+            if (globalReviewIntro && globalReviewIntro.trim()) {
+                combinedBlocks.push(globalReviewIntro.trim());
+            }
+            const deckSections = await Promise.all(
+                decksWithEvaluations.map(async (deck) => {
+                    const sectionLines = await buildSingleDeckBbCodeLines(deck, true);
+                    return sectionLines.join('\n').trim();
+                })
+            );
+            deckSections.forEach(sec => {
+                if (sec) combinedBlocks.push(sec);
+            });
+            contentToDownload = combinedBlocks.join('\n\n[HR][/HR]\n\n').trim();
+            setGeneratedBbCode(contentToDownload);
+            filenameLabel = 'all-decks';
+        } else {
+            const activeDeck = sortedDecks.find(d => d.id === selectedDeckIdForBbCode);
+            if (activeDeck) {
+                filenameLabel = activeDeck.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'deck';
+            }
+        }
+
+        if (!contentToDownload || !contentToDownload.trim()) return;
+
+        const blob = new Blob([contentToDownload], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const setSuffix = selectedSetCodes.length > 0 ? `-${selectedSetCodes.join('-')}` : '';
+        a.href = url;
+        a.download = `mtg-set-review-bbcode-${filenameLabel}${setSuffix}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    };
+
     // Total cards evaluated
     const totalAddedCardsCount = sortedDecks.reduce((acc, d) => acc + (d.cardsAdded ? d.cardsAdded.length : 0), 0);
+    const evaluatedDecksCount = sortedDecks.filter(d => (d.cardsAdded?.length || 0) > 0).length;
 
     // Aggregated Picklist across all decks (card name -> desired quantity across all decks + target decks list)
     const picklistItems = useMemo(() => {
@@ -1275,6 +1438,92 @@ export default function SetReview() {
                             </p>
                         )}
 
+                        {/* MTGNexus Automated Forum Sync Addon / Userscript Setup Banner */}
+                        <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-slate-950/80 to-indigo-950/60 border border-emerald-500/30 space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="flex items-start sm:items-center gap-3">
+                                    <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 shrink-0">
+                                        <Zap size={18} />
+                                    </div>
+                                    <div>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <h4 className="text-xs sm:text-sm font-bold text-white">
+                                                MTGNexus Automated Forum Sync Addon
+                                            </h4>
+                                            <span className="px-2 py-0.5 rounded-md bg-emerald-500 text-slate-950 text-[10px] font-black uppercase tracking-wider">
+                                                Tampermonkey Userscript
+                                            </span>
+                                        </div>
+                                        <p className="text-xs text-slate-300 mt-0.5">
+                                            Syncing with MTGNexus requires the <strong className="text-emerald-300">Tampermonkey</strong> browser extension and the <strong className="text-emerald-300">MTGNexus Deck Sync Assistant</strong> userscript.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                                    <a
+                                        href="https://www.tampermonkey.net"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-sky-300 border border-sky-500/30 text-xs font-semibold transition-colors no-underline"
+                                        title="Step 1: Install the Tampermonkey browser extension"
+                                    >
+                                        <ExternalLink size={13} />
+                                        <span>1. Get Tampermonkey</span>
+                                    </a>
+                                    <a
+                                        href="/scripts/mtgnexus-deck-sync.user.js"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors shadow-md no-underline"
+                                        title="Step 2: Install the MTGNexus Deck Sync Assistant userscript into Tampermonkey"
+                                    >
+                                        <Download size={13} />
+                                        <span>2. Install Sync Userscript</span>
+                                    </a>
+                                    <button
+                                        type="button"
+                                        onClick={handleCopyUserscriptCode}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer transition-colors"
+                                        title="Copy raw userscript code to paste manually into Tampermonkey"
+                                    >
+                                        {hasCopiedUserscript ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                                        <span>{hasCopiedUserscript ? 'Script Copied!' : 'Copy Script Code'}</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-emerald-500/20 text-xs">
+                                <div className="p-2.5 rounded-xl bg-slate-950/70 border border-white/5 flex items-start gap-2">
+                                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[11px]">
+                                        1
+                                    </span>
+                                    <div className="text-slate-300">
+                                        <strong className="text-white block font-semibold">Install Browser Extension</strong>
+                                        Add <a href="https://www.tampermonkey.net" target="_blank" rel="noopener noreferrer" className="text-sky-400 hover:underline">Tampermonkey</a> (or Violentmonkey) to Chrome, Firefox, or Edge.
+                                    </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-slate-950/70 border border-white/5 flex items-start gap-2">
+                                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[11px]">
+                                        2
+                                    </span>
+                                    <div className="text-slate-300">
+                                        <strong className="text-white block font-semibold">Install Sync Userscript</strong>
+                                        Click <strong className="text-emerald-300">2. Install Sync Userscript</strong> above (or paste the copied script into a new Tampermonkey script).
+                                    </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-slate-950/70 border border-white/5 flex items-start gap-2">
+                                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[11px]">
+                                        3
+                                    </span>
+                                    <div className="text-slate-300">
+                                        <strong className="text-white block font-semibold">Sync Decks & Threads</strong>
+                                        Click <strong className="text-purple-300">Import Decks</strong> to pull your decks from <a href="https://mtgdeckbuilder.frostpointlabs.com" target="_blank" rel="noopener noreferrer" className="text-purple-300 hover:underline">MTG Deck Builder</a>, or open your linked MTGNexus thread to auto-sync BBCode!
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {/* Commander Name Input with Autocomplete restricted to IsCommander: true */}
                             <div className="relative space-y-1.5">
@@ -1470,7 +1719,7 @@ export default function SetReview() {
                                                     <Shield size={24} className="text-purple-400" />
                                                 </div>
                                             )}
-                                            <div className="min-w-0">
+                                            <div className="min-w-0 flex-1">
                                                 <h5 className="font-bold text-white text-base leading-snug truncate" title={deck.name}>
                                                     {deck.name}
                                                 </h5>
@@ -1481,6 +1730,18 @@ export default function SetReview() {
                                                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
                                                         {getColorComboNickname(deck.colorIdentity)}
                                                     </span>
+                                                    {deck.nexusThreadUrl && (
+                                                        <a
+                                                            href={deck.nexusThreadUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1 no-underline transition-colors"
+                                                            title="Open linked MTGNexus thread"
+                                                        >
+                                                            <span>MTGNexus Thread</span>
+                                                            <ExternalLink size={10} />
+                                                        </a>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>
@@ -1593,17 +1854,134 @@ export default function SetReview() {
                     animate={{ opacity: 1, y: 0 }}
                     className="space-y-6"
                 >
+                    {/* MTGNexus Automated Forum Sync Addon Setup Card */}
+                    <div className="glass rounded-[2rem] p-5 border border-emerald-500/30 bg-gradient-to-r from-emerald-950/40 via-slate-950/80 to-indigo-950/40 space-y-3">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                            <div className="flex items-start sm:items-center gap-3">
+                                <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                                    <Zap size={20} />
+                                </div>
+                                <div className="space-y-0.5">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <h3 className="text-sm sm:text-base font-black uppercase text-white">
+                                            MTGNexus Automated 1-Click Forum Sync
+                                        </h3>
+                                        <span className="px-2 py-0.5 rounded-md bg-emerald-500 text-slate-950 text-[10px] font-black uppercase tracking-wider">
+                                            Tampermonkey Addon Required
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-slate-300">
+                                        To automatically sync BBCode directly into your MTGNexus primer or thread posts, install the <strong className="text-emerald-300">Tampermonkey</strong> browser extension and the <strong className="text-emerald-300">MTGNexus Deck Sync Assistant</strong> userscript below.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap shrink-0">
+                                <a
+                                    href="https://www.tampermonkey.net"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-sky-300 border border-sky-500/30 text-xs font-bold transition-colors no-underline"
+                                    title="Step 1: Install the Tampermonkey browser extension"
+                                >
+                                    <ExternalLink size={14} />
+                                    <span>1. Get Tampermonkey</span>
+                                </a>
+                                <a
+                                    href="/scripts/mtgnexus-deck-sync.user.js"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors shadow-md shadow-emerald-500/20 no-underline"
+                                    title="Step 2: Click to install the MTGNexus Deck Sync Assistant userscript in Tampermonkey"
+                                >
+                                    <Download size={14} />
+                                    <span>2. Install Sync Userscript</span>
+                                </a>
+                                <button
+                                    type="button"
+                                    onClick={handleCopyUserscriptCode}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer transition-colors"
+                                    title="Copy the raw userscript code to paste into Tampermonkey manually"
+                                >
+                                    {hasCopiedUserscript ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                                    <span>{hasCopiedUserscript ? 'Script Copied!' : 'Copy Script Code'}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Active Deck Thread URL Sync Bar (when a single deck is selected) */}
+                        {selectedDeckIdForBbCode && selectedDeckIdForBbCode !== ALL_DECKS_BBCODE_ID && (() => {
+                            const activeDeck = sortedDecks.find(d => d.id === selectedDeckIdForBbCode);
+                            if (!activeDeck) return null;
+                            const threadUrl = activeDeck.nexusThreadUrl || '';
+                            return (
+                                <div className="pt-3 border-t border-emerald-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                    <div className="flex items-center gap-2 text-xs text-slate-300 shrink-0">
+                                        <span className="font-bold text-emerald-300">Linked MTGNexus Thread ({activeDeck.name}):</span>
+                                    </div>
+                                    <div className="flex flex-1 items-center gap-2">
+                                        <input
+                                            type="url"
+                                            value={threadUrl}
+                                            onChange={(e) => handleUpdateDeckThreadUrl(activeDeck.id, e.target.value)}
+                                            placeholder="Paste MTGNexus thread or edit URL (https://www.mtgnexus.com/viewtopic.php?t=...)"
+                                            className="flex-1 bg-slate-950/90 border border-emerald-500/30 rounded-xl px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                                        />
+                                        {threadUrl.trim() && (
+                                            <a
+                                                href={formatMtgNexusSyncUrl(threadUrl)}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                onClick={() => {
+                                                    if (generatedBbCode.trim()) {
+                                                        navigator.clipboard.writeText(generatedBbCode);
+                                                        setHasCopied(true);
+                                                        setTimeout(() => setHasCopied(false), 2000);
+                                                    }
+                                                }}
+                                                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-extrabold transition-all shadow-md no-underline shrink-0"
+                                                title="Copies the BBCode below to your clipboard and opens your MTGNexus thread in a new tab with Tampermonkey auto-sync enabled"
+                                            >
+                                                <Zap size={13} />
+                                                <span>Copy BBCode & Open Thread to Sync</span>
+                                                <ExternalLink size={12} />
+                                            </a>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                    </div>
+
                     {/* Controls Bar: Deck Switcher Badges */}
                     <div className="glass rounded-[2rem] p-6 border border-purple-500/20 space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="space-y-1">
                                 <h3 className="text-xl font-black uppercase text-white">MTGNexus Set Review BBCode</h3>
                                 <p className="text-xs text-slate-400">
-                                    Click on a Commander deck below to view and copy its specific Set Review BBCode with API color headers.
+                                    Click on a Commander deck below—or select <strong className="text-purple-300">All Decks (Combined)</strong>—to view, copy, and export your Set Review BBCode.
                                 </p>
                             </div>
 
                             <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSelectedDeckIdForBbCode(ALL_DECKS_BBCODE_ID);
+                                        handleGenerateBbCode(ALL_DECKS_BBCODE_ID);
+                                    }}
+                                    disabled={totalAddedCardsCount === 0}
+                                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-40 disabled:cursor-not-allowed ${
+                                        selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID
+                                            ? 'bg-purple-600 text-white border border-purple-400 shadow-purple-600/30'
+                                            : 'bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-500/40'
+                                    }`}
+                                    title="Combine BBCode for all Commander decks with evaluated cards into one set of text"
+                                >
+                                    <Layers size={15} className="text-purple-300" />
+                                    <span>All Decks BBCode ({evaluatedDecksCount} {evaluatedDecksCount === 1 ? 'deck' : 'decks'} / {totalAddedCardsCount} cards)</span>
+                                </button>
+
                                 <button
                                     type="button"
                                     onClick={handleScrollToPicklist}
@@ -1653,11 +2031,41 @@ export default function SetReview() {
                                     Commander Decks:
                                 </span>
                                 <span className="text-[11px] text-purple-300 font-mono">
-                                    {`Active Deck: ${sortedDecks.find(d => d.id === selectedDeckIdForBbCode)?.name || 'None'}`}
+                                    {selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID
+                                        ? `Active View: All Decks Combined (${evaluatedDecksCount} with cards)`
+                                        : `Active Deck: ${sortedDecks.find(d => d.id === selectedDeckIdForBbCode)?.name || 'None'}`}
                                 </span>
                             </div>
 
                             <div className="flex flex-wrap gap-2 pt-1">
+                                {sortedDecks.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedDeckIdForBbCode(ALL_DECKS_BBCODE_ID);
+                                            handleGenerateBbCode(ALL_DECKS_BBCODE_ID);
+                                        }}
+                                        className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                                            selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID
+                                                ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white border border-purple-400 shadow-md shadow-purple-600/30'
+                                                : 'bg-indigo-950/70 text-indigo-200 hover:text-white border border-indigo-500/30 hover:bg-indigo-900/60'
+                                        }`}
+                                        title="View combined BBCode for all decks with evaluated cards in one block of text"
+                                    >
+                                        <Layers size={13} className={selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID ? 'text-white' : 'text-indigo-400'} />
+                                        <span>All Decks (Combined)</span>
+                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                                            selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID
+                                                ? 'bg-purple-900/80 text-white'
+                                                : totalAddedCardsCount > 0
+                                                ? 'bg-indigo-900/80 text-indigo-200 border border-indigo-500/30'
+                                                : 'bg-slate-800 text-slate-500'
+                                        }`}>
+                                            {totalAddedCardsCount}
+                                        </span>
+                                    </button>
+                                )}
+
                                 {sortedDecks.map((deck, dIdx) => {
                                     const isSelected = selectedDeckIdForBbCode === deck.id;
                                     const cardCount = (deck.cardsAdded || []).length;
@@ -1669,7 +2077,7 @@ export default function SetReview() {
                                                 setSelectedDeckIdForBbCode(deck.id);
                                                 handleGenerateBbCode(deck.id);
                                             }}
-                                            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                                            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
                                                 isSelected
                                                     ? 'bg-purple-600 text-white border border-purple-400 shadow-md shadow-purple-600/30'
                                                     : 'bg-slate-900/80 text-slate-300 hover:text-white border border-purple-500/20 hover:bg-slate-800'
@@ -1704,27 +2112,58 @@ export default function SetReview() {
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                             <div className="flex items-center gap-2">
                                 <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                                    Generated BBCode ({generatedBbCode ? generatedBbCode.split('\n').length : 0} lines)
+                                    {selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID
+                                        ? `Combined All-Decks BBCode (${generatedBbCode ? generatedBbCode.split('\n').length : 0} lines)`
+                                        : `Generated BBCode (${generatedBbCode ? generatedBbCode.split('\n').length : 0} lines)`}
                                 </span>
                                 {isGeneratingBbCode && (
                                     <RefreshCw className="text-purple-400 animate-spin" size={14} />
                                 )}
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                                 <button
                                     type="button"
                                     onClick={handleCopy}
                                     disabled={!generatedBbCode.trim()}
-                                    className={`px-5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                                    className={`px-5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                                         hasCopied
                                             ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
                                             : 'bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-600/30'
                                     }`}
                                 >
                                     {hasCopied ? <Check size={14} /> : <Copy size={14} />}
-                                    <span>{hasCopied ? 'Copied!' : 'Copy BBCode'}</span>
+                                    <span>
+                                        {hasCopied
+                                            ? 'Copied!'
+                                            : selectedDeckIdForBbCode === ALL_DECKS_BBCODE_ID
+                                            ? 'Copy All Decks BBCode'
+                                            : 'Copy BBCode'}
+                                    </span>
                                 </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => handleDownloadBbCodeTxt(false)}
+                                    disabled={!generatedBbCode.trim()}
+                                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-purple-500/30 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                    title="Download the currently displayed BBCode as a .txt file"
+                                >
+                                    <Download size={14} className="text-purple-400" />
+                                    <span>Export .TXT</span>
+                                </button>
+
+                                {selectedDeckIdForBbCode !== ALL_DECKS_BBCODE_ID && totalAddedCardsCount > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDownloadBbCodeTxt(true)}
+                                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-950/80 hover:bg-indigo-900/80 text-indigo-200 border border-indigo-500/40 transition-colors flex items-center gap-1.5 cursor-pointer"
+                                        title="Generate and download BBCode for all decks combined in a single .txt file"
+                                    >
+                                        <Download size={14} className="text-indigo-400" />
+                                        <span>Export All Decks .TXT</span>
+                                    </button>
+                                )}
                             </div>
                         </div>
 
@@ -1733,7 +2172,7 @@ export default function SetReview() {
                             onChange={(e) => setGeneratedBbCode(e.target.value)}
                             rows={18}
                             className="w-full bg-slate-950 border border-purple-500/20 rounded-2xl p-4 text-xs font-mono text-slate-200 focus:ring-2 focus:ring-purple-500/40 outline-none transition-all resize-y leading-relaxed"
-                            placeholder="Select a commander above to view its BBCode..."
+                            placeholder="Select a commander or All Decks (Combined) above to view its BBCode..."
                         />
                     </div>
 
